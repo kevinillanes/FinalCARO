@@ -42,13 +42,24 @@ public sealed partial class CampaignStage25D
         }
         if (stage && trial==Final)
         {
+            if(screen==Round)return; // ShowFinal frames the surviving contestants after their movement.
             focus=new Vector3(0f,1.5f,1.8f);
             size=Mathf.Max(8.8f,14.0f/aspect);
         }
         if (stage && trial==Rope)
         {
             focus=new Vector3(0,1.6f,0);
-            size=Mathf.Max(6.8f,11.6f/aspect);
+            size=Mathf.Max(6.8f,Mathf.Min(18,swingSpan+2)/aspect);
+        }
+        if(stage && trial==Night){
+            Vector2 mid=(one+two)*.5f;
+            focus=new Vector3(mid.x*.78f,1,mid.y*.78f);
+            size=Mathf.Max(6.25f,(7.6f+Vector2.Distance(one,two)*.53f)/aspect);
+        }
+        if(stage && trial==Bridge){
+            float centre=Mathf.Lerp(-8.05f,8.35f,(p1+p2)/16f);
+            focus=new Vector3(0,2.2f,centre*.58f);
+            size=Mathf.Max(6.7f,(8.4f+Mathf.Abs(p1-p2)*.91f)/aspect);
         }
         if (screen==Welcome)
         {

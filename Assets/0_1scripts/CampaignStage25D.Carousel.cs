@@ -113,7 +113,7 @@ public sealed partial class CampaignStage25D
     }
 
     public void ShowCarousel(float angle,int[] rooms,int[] counts,int[] capacity,int humans,Vector2[] players,
-        Vector2[] bots,bool[] alive,bool open,bool[] moving)
+        Vector2[] bots,bool[] alive,bool open,bool[] moving,bool[] humanAlive)
     {
         carouselPlatform.localRotation=Quaternion.Euler(0,angle,0);
         for (int d=0;d<carouselShutters.Length;d++)
@@ -128,10 +128,10 @@ public sealed partial class CampaignStage25D
         for (int i=0;i<actors.Count;i++)
         {
             Vector2 pos=i<2?players[i]:bots[i-2];
-            bool visible=(i<2?i<humans:alive[i-2]) && rooms[i]<0;
+            bool visible=(i<2?i<humans && humanAlive[i]:alive[i-2]) && rooms[i]<0;
             float height=pos.sqrMagnitude<4.0f*4.0f?.4f:.06f;
             PlaceActor(actors[i],new Vector3(pos.x,height,pos.y),false,open && (i>=2 || moving[i]),0,visible);
-            if (i<humans && visible) actors[i].GetComponent<SpriteRenderer>().color=i==0?new Color(.76f,1f,1f):new Color(1,.94f,.72f);
+            if (i<humans && visible) actors[i].GetComponent<SpriteRenderer>().color=Color.white;
         }
     }
 
@@ -140,6 +140,44 @@ public sealed partial class CampaignStage25D
         Vector3 screenPoint=sceneCamera.WorldToScreenPoint(world);
         float scale=Mathf.Min(Screen.width/960f,Screen.height/540f);
         return new Vector2((screenPoint.x-Screen.width*.5f)/scale+480f,(Screen.height*.5f-screenPoint.y)/scale+270f);
+    }
+
+    private static readonly Color PlayerCyan=new Color(.24f,.94f,1f);
+    private static readonly Color PlayerGold=new Color(1f,.79f,.31f);
+    private static readonly Color EnemyCoral=new Color(1f,.39f,.20f);
+
+    private static void RoleTag(Vector2 tip,string text,Color accent,float width,GUIStyle style)
+    {
+        var previous=GUI.color;
+        var box=new Rect(Mathf.Round(tip.x-width/2),Mathf.Round(tip.y)-23,width,20);
+        GUI.color=new Color(.045f,.065f,.09f,.97f);
+        GUI.Label(new Rect(box.x+1,box.y+1,box.width,box.height),text,style);
+        GUI.color=accent;
+        GUI.DrawTexture(new Rect(tip.x-4,box.yMax-2,8,2),Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(tip.x-2,box.yMax,4,3),Texture2D.whiteTexture);
+        GUI.Label(box,text,style);
+        GUI.color=previous;
+    }
+
+    public void DrawRoles(bool[] humansAlive,int humans,bool[] hostile,bool[] botsAlive,GUIStyle style)
+    {
+        if(lastScreen!=Round || sceneCamera==null) return;
+        if(lastTrial==Night || lastTrial==RedLight){
+            for(int b=0;b<botsAlive.Length && b+2<actors.Count;b++){
+                if(!botsAlive[b] || !(lastTrial==Night ? hostile[b] : b==0)) continue;
+                var rival=actors[b+2];
+                if(rival.activeInHierarchy)
+                    RoleTag(CarouselLabel(rival.transform.TransformPoint(ArenaCharacterPose.RoleAnchor)),"!",EnemyCoral,15,style);
+            }
+        }
+        Vector2 first=new Vector2(-999,-999);
+        for(int p=0;p<humans && p<actors.Count;p++){
+            if(!humansAlive[p] || !actors[p].activeInHierarchy) continue;
+            Vector2 head=CarouselLabel(actors[p].transform.TransformPoint(ArenaCharacterPose.RoleAnchor));
+            if(Mathf.Abs(head.x-first.x)<34 && Mathf.Abs(head.y-first.y)<22) head.y-=22;
+            RoleTag(head,p==0?"J1":"J2",p==0?PlayerCyan:PlayerGold,32,style);
+            first=head;
+        }
     }
 
     public void DrawCarouselMarkers(int[] counts,int[] capacity,GUIStyle style,int humans,int[] rooms)
@@ -157,15 +195,7 @@ public sealed partial class CampaignStage25D
             GUI.DrawTexture(badge,Texture2D.whiteTexture);
             GUI.color=Color.white;
             GUI.Label(badge,(d+1)+" · "+count,style);
-            if (marker.Length>0) GUI.Label(new Rect(point.x-42,point.y+12,84,24),marker,style);
-        }
-        for (int p=0;p<humans;p++)
-        {
-            if (rooms[p]>=0) continue;
-            Vector2 head=CarouselLabel(actors[p].transform.position+Vector3.up*1.8f);
-            GUI.color=p==0?Color.cyan:new Color(1,.86f,.4f);
-            GUI.Label(new Rect(head.x-22,head.y-12,44,24),"J"+(p+1),style);
-            GUI.color=Color.white;
+            if (marker.Length>0) RoleTag(point+Vector2.up*37,marker,one?PlayerCyan:PlayerGold,one && two?66:32,style);
         }
     }
 }

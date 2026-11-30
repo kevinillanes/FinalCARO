@@ -9,14 +9,14 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
 
     private static readonly string[] TrialNames =
     {
-        "LUZ ROJA, LUZ VERDE", "LA GALLETA", "EL CARRUSEL", "NOCHE EN LAS LITERAS", "TIRA Y AFLOJA", "EL PUENTE DE CRISTAL", "LA CUERDA GIRATORIA", "EL SUELO QUE CAE"
+        "LUZ ROJA, LUZ VERDE", "LA GALLETA", "EL CARRUSEL", "NOCHE EN LAS LITERAS", "TIRA Y AFLOJA", "EL PUENTE DE CRISTAL", "LA CUERDA GIRATORIA", "LA ÚLTIMA RONDA"
     };
     private static readonly string[] StoryCards =
     {
         "Nerea: «Guarda el número de tu tarjeta. Aquí hasta tu nombre tiene precio».",
-        "El vehículo se detiene. Los guardias te llevan a una arena desconocida.",
-        "Al otro lado del cristal pasan luces blancas. El vehículo empieza a frenar.",
-        "Dos guardias abren las puertas. Al fondo del pasillo se oye un altavoz."
+        "La minivan negra se detiene. Un guardia hace una seña para que suban.",
+        "Los últimos concursantes suben. Los guardias miran hacia la calle.",
+        "La minivan arranca. Nadie les dice adónde van."
     };
     private int rivalBots;
     private Screen screen = Screen.Title;
@@ -58,6 +58,8 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
     private AudioClip cueTone;
     private AudioClip victoryTone, lossTone, impactTone;
     private GUIStyle titleStyle, bodyStyle, buttonStyle, smallStyle;
+    private AudioSource arenaAir;
+    private AudioClip airLoop;
     private float uiScale = 1f;
     private CampaignStage25D stage25D;
     [SerializeField] private GameObject leftTree, rightTree;
@@ -82,6 +84,17 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         pixel.SetPixel(0, 0, Color.white);
         pixel.Apply();
         pixel.filterMode = FilterMode.Point;
+        arenaAir=gameObject.AddComponent<AudioSource>();
+        arenaAir.loop=true;arenaAir.playOnAwake=false;arenaAir.volume=0;
+        const int rate=12000;
+        var wind=new float[rate*4];var weather=new System.Random(41);float low=0;
+        for(int i=0;i<wind.Length;i++){
+            low=.96f*low+.04f*((float)weather.NextDouble()*2-1);
+            float phase=i/(float)wind.Length;
+            wind[i]=(low+.032f*Mathf.Sin(phase*2*Mathf.PI*220))*(.45f+.35f*Mathf.Sin(phase*Mathf.PI)*Mathf.Sin(phase*Mathf.PI));
+        }
+        airLoop=AudioClip.Create("Aire del recinto",wind.Length,1,rate,false);
+        airLoop.SetData(wind,0);arenaAir.clip=airLoop;
         stage25D = GetComponent<CampaignStage25D>();
         if (stage25D == null) stage25D = gameObject.AddComponent<CampaignStage25D>();
         stage25D.SetFinishTrees(leftTree,rightTree);
@@ -93,6 +106,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         if (pixel != null) Destroy(pixel);
         foreach(var texture in cookieFaces) if(texture!=null) Destroy(texture);
         if (cueTone != null) Destroy(cueTone);
+        Destroy(airLoop);
         Destroy(victoryTone); Destroy(lossTone); Destroy(impactTone);
     }
 
@@ -125,29 +139,39 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         Vector2 visualPlayerOne = trialIndex == (int)Trial.RedLight ? new Vector2(runner[0], 0f) : finalPosition[0];
         Vector2 visualPlayerTwo = trialIndex == (int)Trial.RedLight ? new Vector2(runner[1], 0f) : finalPosition[1];
         int shotVictim = shotTarget >= 0 ? shotTarget : shotBotTarget >= 0 ? shotBotTarget + 2 : -1;
+        stage25D.Towers=towers;
+        stage25D.TrackLanes=raceLane;stage25D.RivalLane=bullyLane;
         stage25D.Present((int)screen, trialIndex, humanCount, screen == Screen.Round ? trialTime : phaseTime, stageProgress, stageProgress2, lightsGreen,
             shotVictim, jumpTimer[0], jumpTimer[1], playerMoving[0], playerMoving[1], visualPlayerOne, visualPlayerTwo, botPosition,
             playerAlive, botRunnerAlive, bridgeRight, nightHostile, knownGlass, safeBridge, tugAllies);
         if ((Trial)trialIndex == Trial.Carousel && stage25D.HasCarousel)
             stage25D.ShowCarousel(carouselAngle, carouselRoom, roomCount, capacity, humanCount,
-                finalPosition, botPosition, botRunnerAlive, carouselPhase == CarouselPhase.Doors, playerMoving);
+                finalPosition, botPosition, botRunnerAlive, carouselPhase == CarouselPhase.Doors, playerMoving,playerAlive);
         if (screen == Screen.Round || screen == Screen.Interlude || screen == Screen.GameOver || screen == Screen.Result)
         {
             if ((Trial)trialIndex == Trial.Rope) stage25D.ShowRopeRound(ropePhase, ropeSlots, humanCount, playerAlive, botRunnerAlive,riderOutAt);
-            if ((Trial)trialIndex == Trial.Final) stage25D.ShowFloor(floorRiders, tileDeadline, trialTime, humanCount, playerAlive, botRunnerAlive,riderOutAt);
+            if ((Trial)trialIndex == Trial.Final) stage25D.ShowFinal(finalists,towers,supplies,trialTime,humanCount,playerAlive,botRunnerAlive,riderOutAt);
             if ((Trial)trialIndex == Trial.Bridge) stage25D.ShowGlassFalls(bridgeFallAt, trialTime);
         }
-        if(screen==Screen.Victory || screen==Screen.Ending) stage25D.ShowWinners(screen==Screen.Ending ? 9f : phaseTime,playerWon,humanCount);
+        if(screen==Screen.Victory || screen==Screen.Ending) stage25D.ShowWinners(screen==Screen.Ending ? ExitDuration : phaseTime,champion,humanCount);
+        if(screen==Screen.Round && (Trial)trialIndex==Trial.Cookie)
+            stage25D.ShowSugarDoors(cookiePlayer,chosenDoor,doorReveal);
+        if(screen==Screen.Round && (Trial)trialIndex==Trial.RedLight)
+            stage25D.ShowTrackRival(shoveTarget>=0,bullyWindup,staggerUntil,trialTime,botRunnerAlive[0]);
         stage25D.RevealContestants(humanCount);
     }
 
     private void Update()
     {
         float dt = Time.deltaTime;
+        bool outdoors=screen==Screen.Round && ((Trial)trialIndex==Trial.RedLight || (Trial)trialIndex==Trial.Rope || (Trial)trialIndex==Trial.Final && towers);
+        if(outdoors && !arenaAir.isPlaying)arenaAir.Play();
+        arenaAir.volume=Mathf.MoveTowards(arenaAir.volume,outdoors?.38f:0,dt);
+        if(!outdoors && arenaAir.volume<=0 && arenaAir.isPlaying)arenaAir.Stop();
         if(screen==Screen.Victory)
         {
             phaseTime+=dt;
-            if(phaseTime>=9f || (phaseTime>1.5f && Keyboard.current?.spaceKey.wasPressedThisFrame==true)) screen=Screen.Ending;
+            if(phaseTime>=ExitDuration || (phaseTime>1.5f && Keyboard.current?.spaceKey.wasPressedThisFrame==true)) screen=champion>=2?Screen.GameOver:Screen.Ending;
             return;
         }
         if (screen == Screen.Interlude)
@@ -197,7 +221,48 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             case Trial.Tug: UpdateTug(keys, dt); break;
             case Trial.Bridge: UpdateBridge(keys); break;
             case Trial.Rope: UpdateRopeRound(keys, dt); break;
-            case Trial.Final: UpdateFloor(keys, dt); break;
+            case Trial.Final: UpdateFinal(keys, dt); break;
+        }
+    }
+
+    private float bullyLane, bullyWindup, bullyReady;
+    private int shoveTarget;
+    private float[] raceImpulse, staggerUntil;
+    private readonly float[] raceLane={-2.3f,2.3f};
+    private float TrackLane(int slot)=>slot<2?raceLane[slot]:((slot-2)%8-3.5f)*2.1f;
+    private float TrackDepth(int slot)=>slot<2?Mathf.Lerp(-12,31,runner[slot]/760f):
+        Mathf.Lerp(-12-(slot-2)/8,31,botPosition[slot-2].x/760f);
+    private void UpdateTrackRival(float dt)
+    {
+        for(int i=0;i<raceImpulse.Length;i++){
+            float push=raceImpulse[i]*dt;
+            raceImpulse[i]*=Mathf.Exp(-4.5f*dt);
+            if(i<2)runner[i]=Mathf.Clamp(runner[i]+push,0,760);
+            else botPosition[i-2].x=Mathf.Clamp(botPosition[i-2].x+push,0,760);
+        }
+        if(!botRunnerAlive[0] || botPosition[0].x>=760)return;
+        Vector2 here=new Vector2(bullyLane,TrackDepth(2));
+        if(shoveTarget>=0){
+            bullyWindup-=dt;
+            if(bullyWindup>0)return;
+            int victim=shoveTarget;shoveTarget=-1;bullyReady=trialTime+3.2f;
+            if(RiderAlive(victim) && Vector2.Distance(here,new Vector2(TrackLane(victim),TrackDepth(victim)))<2.2f){
+                raceImpulse[victim]=-120; staggerUntil[victim]=trialTime+.64f;Chime(.55f);
+            }
+            return;
+        }
+        if(trialTime<bullyReady)return;
+        int target=-1;float best=7f;
+        for(int i=0;i<raceImpulse.Length;i++){
+            if(i==2 || !RiderAlive(i) || TrackDepth(i)>30.8f)continue;
+            float d=Vector2.Distance(here,new Vector2(TrackLane(i),TrackDepth(i)));
+            if(i<2 && ((int)trialTime/3)%2==0 && d<4.5f){target=i;best=d;break;}
+            if(d<best){target=i;best=d;}
+        }
+        if(target<0)return;
+        bullyLane=Mathf.MoveTowards(bullyLane,TrackLane(target),dt*4f);
+        if(best<1.65f && (!lightsGreen || lightClock>1.4f)){
+            shoveTarget=target;bullyWindup=.45f;Chime(.82f);
         }
     }
 
@@ -215,7 +280,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
                     playerAlive[shotTarget] = false;
 
                     shotTarget = -1;
-                    CompleteTrial(false, "Un guardia te vio moverte y te eliminó.");
+                    if (LivingHumans == 0) CompleteTrial(false, "El guardia eliminó al último jugador.");
                 }
                 else
                 {
@@ -224,16 +289,23 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
                     shotTimer = 0f;
                 }
             }
-            return;
+            if(screen!=Screen.Round)return;
         }
+        if(shotTarget<0 && shotBotTarget<0){
+            for(int p=0;p<humanCount;p++){
+                if(playerAlive[p] && (p==0?redStrikes1:redStrikes2)>=3){StartGuardShot(p);break;}
+            }
+        }
+        UpdateTrackRival(dt);
+        float previousLight=lightClock;
         lightClock += dt;
+        if(lightsGreen && previousLight<2.55f && lightClock>=2.55f)Chime(1.9f);
         if (lightClock >= (lightsGreen ? 3.2f : 2.4f)) { lightClock = 0f; lightsGreen = !lightsGreen; Chime(lightsGreen?1.5f:.62f); }
-        MoveRunner(k, 0, Key.W, Key.A, Key.S, Key.D, dt);
-        if (humanCount == 2) MoveRunner(k, 1, Key.UpArrow, Key.LeftArrow, Key.DownArrow, Key.RightArrow, dt);
+        for(int p=0;p<humanCount;p++) MoveRunner(k,p,dt);
         for (int i = 0; i < botRunnerAlive.Length; i++)
         {
-            if (!botRunnerAlive[i]) continue;
-            if (lightsGreen && lightClock < 2.15f + nerve[i] * .95f)
+            if (!botRunnerAlive[i] || staggerUntil[i+2]>trialTime || i==0 && shoveTarget>=0) continue;
+            if (lightsGreen && lightClock > .04f+.48f*(1f-nerve[i]) && lightClock < 2.15f + nerve[i] * .95f)
                 botPosition[i].x = Mathf.Min(760f, botPosition[i].x + (68f + (i % 4) * 6f) * dt);
             else if (!lightsGreen && botPosition[i].x < 760f && Random.value < dt * nerve[i] * .28f)
             {
@@ -252,18 +324,25 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         }
         if (runner[0] >= 760f) playerWon[0] = true;
         if (humanCount == 2 && runner[1] >= 760f) playerWon[1] = true;
-        if (playerWon[0] && (humanCount == 1 || playerWon[1])) CompleteTrial(true, "¡Llegaron a la meta!");
-        else if (!playerAlive[0] || (humanCount == 2 && !playerAlive[1]))
-            CompleteTrial(false, "Un guardia te vio moverte y te eliminó.");
-        else if (trialTime > 48f) CompleteTrial(false, "El portón se cerró antes de que el equipo cruzara.");
+        if (trialTime >= 48f){
+            for(int p=0;p<humanCount;p++) playerAlive[p] &= playerWon[p];
+            for(int i=0;i<rivalBots;i++) if(botPosition[i].x<760f)botRunnerAlive[i]=false;
+        }
+        if (LivingHumans==0){CompleteTrial(false,"El portón se cerró.");return;}
+        if ((!playerAlive[0] || playerWon[0]) && (!playerAlive[1] || playerWon[1])){
+            for(int i=0;i<rivalBots;i++) if(botRunnerAlive[i] && botPosition[i].x<760f)return;
+            CompleteTrial(true,"Los supervivientes alcanzaron la meta.");
+        }
     }
 
-    private void MoveRunner(Keyboard k, int p, Key up, Key left, Key down, Key right, float dt)
+    private readonly ContestantInput[] controls={new ContestantInput(true),new ContestantInput(false)};
+    private int LivingHumans => (playerAlive[0]?1:0)+(playerAlive[1]?1:0);
+
+    private void MoveRunner(Keyboard k, int p, float dt)
     {
-        if (playerWon[p]) return;
-        float axis = ((k[right].isPressed || k[up].isPressed) ? 1f : 0f)
-                   - ((k[left].isPressed || k[down].isPressed) ? 1f : 0f);
-        if (Mathf.Abs(axis) < 0.01f) { redHeld[p] = false; return; }
+        if (!playerAlive[p] || playerWon[p] || (p==0?redStrikes1:redStrikes2)>=3 || staggerUntil[p]>trialTime) return;
+        Vector2 move=controls[p].Direction(k);
+        if (move==Vector2.zero) { redHeld[p] = false; return; }
         if (lightsGreen) redHeld[p] = false;
         playerMoving[p] = true;
         if (!lightsGreen)
@@ -275,11 +354,12 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             {
                 if (p == 0) redStrikes1++; else redStrikes2++;
                 int strikes = p == 0 ? redStrikes1 : redStrikes2;
-                if (strikes >= 3 && shotTarget < 0) StartGuardShot(p);
+                if (strikes >= 3 && shotTarget < 0 && shotBotTarget<0) StartGuardShot(p);
             }
             return;
         }
-        runner[p] = Mathf.Clamp(runner[p] + axis * 96f * dt, 0f, 760f);
+        runner[p]=Mathf.Clamp(runner[p]+move.y*96f*dt,0,760);
+        raceLane[p]=Mathf.Clamp(raceLane[p]+move.x*5.25f*dt,-7.8f,7.8f);
     }
 
     private void UpdateBridge(Keyboard k)
@@ -291,7 +371,10 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             if (Pressed(k, Key.LeftArrow)) ChooseBridge(1, false);
             if (Pressed(k, Key.RightArrow)) ChooseBridge(1, true);
         }
-        bool humansAcross=bridgeStep[0]>=8 && (humanCount==1 || bridgeStep[1]>=8);
+        for(int p=0;p<humanCount;p++)
+            if(bridgeMistakes[p]>=3 || trialTime>=65 && bridgeStep[p]<8) playerAlive[p]=false;
+        bool humansAcross=(!playerAlive[0] || bridgeStep[0]>=8) && (!playerAlive[1] || bridgeStep[1]>=8);
+        if(LivingHumans==0){CompleteTrial(false,"El puente se cerró.");return;}
         bool botsCrossing=false;
         for (int i=0;i<rivalBots;i++)
         {
@@ -311,13 +394,11 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             botClock[i]=1.8f+2f*(1f-nerve[i]);
         }
         if (humansAcross && !botsCrossing) CompleteTrial(true, "El recuento terminó. Los supervivientes cruzaron el puente.");
-        else if (bridgeMistakes[0] >= 3 || (humanCount == 2 && bridgeMistakes[1] >= 3)) CompleteTrial(false, "Demasiados paneles se rompieron.");
-        else if (trialTime > 65f) CompleteTrial(false, "El puente se cerró.");
     }
 
     private void ChooseBridge(int p, bool right)
     {
-        if (p >= humanCount || bridgeStep[p] >= 8) return;
+        if (p >= humanCount || !playerAlive[p] || bridgeStep[p] >= 8) return;
         knownGlass[bridgeStep[p]] = true;
         if (safeBridge[bridgeStep[p], right ? 1 : 0]) { bridgeRight[p]=right; bridgeStep[p]++; Chime(1.3f); }
         else { bridgeMistakes[p]++; Chime(.58f); }
@@ -348,6 +429,9 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         redStrikes1 = redStrikes2 = 0;
         shotTarget = shotBotTarget = killedPlayer = -1;
         shotTimer = 0f;
+        raceLane[0]=-2.3f;raceLane[1]=2.3f;
+        bullyLane=-2.8f; bullyReady=1.1f; shoveTarget=-1;
+        raceImpulse=new float[rivalBots+2];staggerUntil=new float[rivalBots+2];
         jumpTimer = new float[2];
 
         playerMoving = new bool[2];
@@ -365,7 +449,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         botPosition = new Vector2[rivalBots];
         if ((Trial)index == Trial.RedLight)
             for (int i=0;i<rivalBots;i++) botPosition[i].x=Random.Range(0f,6f);
-        if ((Trial)index != Trial.Final) playerAlive = new[] { true, humanCount == 2 };
+
         playerWon = new bool[2];
         lightsGreen = true; lightClock = 0f;
         redHeld[0] = redHeld[1] = false;
@@ -373,7 +457,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         bridgeFallAt = new float[rivalBots];
         System.Array.Fill(bridgeFallAt, float.NegativeInfinity);
         if ((Trial)index == Trial.Rope) PrepareRopeRound();
-        if ((Trial)index == Trial.Final) PrepareFloor();
+        if ((Trial)index == Trial.Final) PrepareFinal();
         if ((Trial)index == Trial.Carousel) PrepareCarousel();
     }
 
@@ -391,7 +475,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             : trialIndex == (int)Trial.Tug ? Screen.Insider
             : trialIndex == (int)Trial.Bridge ? Screen.Betrayal
             : Screen.Result
-            : Screen.GameOver;
+            : trialIndex==(int)Trial.Final && champion>=2 ? Screen.Victory : Screen.GameOver;
         if(screen==Screen.Victory) phaseTime=0;
         if (screen == Screen.Betrayal)
         {
@@ -412,6 +496,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
     {
         isPractice = false;
         humanCount = players;
+        playerAlive = new[] { true, players == 2 };
         trialIndex = 0;
         CreateRoster();
         insiderTrusted = false;
@@ -490,7 +575,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         Label(new Rect(43,129,352,45),$"{CampaignBots} rivales  ·  {TrialNames.Length} pruebas",bodyStyle);
         if (GUI.Button(new Rect(55,193,327,48),"CAMPAÑA INDIVIDUAL",buttonStyle)) StartGame(1);
         if (GUI.Button(new Rect(55,251,327,48),"COOPERATIVO LOCAL",buttonStyle)) StartGame(2);
-        Label(new Rect(46,302,347,37),"J1 · WASD      J2 · FLECHAS",smallStyle);
+        Label(new Rect(46,302,347,37),"J1 rubio · WASD      J2 pelirrojo · FLECHAS",smallStyle);
         Fill(new Rect(55,353,327,1),new Color(.34f,.44f,.47f));
         Label(new Rect(53,361,329,28),"PRACTICAR",smallStyle);
         if (GUI.Button(new Rect(55,397,327,36),"Tira y afloja",buttonStyle))
@@ -510,8 +595,14 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
 
     private void DrawRound()
     {
+        if((Trial)trialIndex!=Trial.Cookie && stage25D!=null)
+            stage25D.DrawRoles(playerAlive,humanCount,nightHostile,botRunnerAlive,smallStyle);
         if ((Trial)trialIndex != Trial.Carousel)
         {
+            Fill(new Rect(230,9,500,85),new Color(.035f,.055f,.085f,.9f));
+            float segment=500f/TrialNames.Length;
+            for(int i=0;i<TrialNames.Length;i++)
+                Fill(new Rect(230+i*segment,92,segment-2,3),i<=trialIndex?new Color(.98f,.72f,.30f):new Color(.26f,.32f,.38f));
             Label(new Rect(35, 15, 890, 45), TrialNames[trialIndex], titleStyle);
             Label(new Rect(15, 65, 930, 32), "PRUEBA " + (trialIndex + 1) + "/" + TrialNames.Length + "     RIVALES RESTANTES: " + RemainingRivals(), smallStyle);
         }
@@ -524,10 +615,10 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             case Trial.Tug: DrawTug(); break;
             case Trial.Bridge: DrawBridge(); break;
             case Trial.Rope: DrawRopeRound(); break;
-            case Trial.Final: DrawFloor(); break;
+            case Trial.Final: DrawFinal(); break;
         }
         if (trialIndex == (int)Trial.Bridge) DrawBridgeHint();
-        Label(new Rect(25, 500, 910, 24), humanCount == 2 ? "COOPERATIVO LOCAL   ·   J1 y J2 comparten el resultado" : "CAMPAÑA INDIVIDUAL", smallStyle);
+        Label(new Rect(25, 500, 910, 24), humanCount == 2 ? "COOPERATIVO LOCAL   ·   cada jugador conserva su dorsal y su vida" : "CAMPAÑA INDIVIDUAL", smallStyle);
     }
 
     private void DrawRedLight()
@@ -536,16 +627,19 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         Fill(new Rect(205,95,7,47),lightsGreen?new Color(.26f,.89f,.56f):new Color(1,.28f,.33f));
         string signal = !lightsGreen ? "ROJA · DETENTE" : lightClock > 2.55f ? "ATENCIÓN · VA A GIRAR" : "VERDE · AVANZA";
         Label(new Rect(205,94,550,46),signal,titleStyle);
-        Label(new Rect(100,416,760,34),humanCount==1 ? "W o D para avanzar. Suelta al girar la muñeca. Tres faltas te eliminan." : "J1 avanza con W. J2 con ↑. Suelten al girar la muñeca. Tres faltas eliminan al equipo.",smallStyle);
+        Label(new Rect(100,416,760,34),humanCount==1 ? "W avanza · A/D esquivan al brazalete rojo · Detente en rojo. Tres faltas te eliminan." : "J1 WASD · J2 flechas · Esquiven al brazalete rojo. Deténganse al girar la muñeca.",smallStyle);
+        if((playerWon[0] || !playerAlive[0]) && (playerWon[1] || !playerAlive[1]))
+            Label(new Rect(135,355,690,42),"Ya estás a salvo. Los últimos participantes siguen en pista.",bodyStyle);
+        else if(shoveTarget>=0) Label(new Rect(135,355,690,42),"¡Brazalete rojo! Prepárate para el empujón.",bodyStyle);
         Label(new Rect(30, 460, 450, 30), "Faltas P1: " + redStrikes1 + "/3" + (humanCount == 2 ? "   P2: " + redStrikes2 + "/3" : ""), smallStyle);
         Fill(new Rect(700, 462, 220, 16), new Color(0.04f, 0.07f, 0.1f, 0.82f));
-        Fill(new Rect(704, 466, 212f * Mathf.Clamp01(runner[0] / 760f), 8), new Color(0.35f, 0.86f, 0.69f));
+        Fill(new Rect(704, 466, 212f * Mathf.Clamp01(runner[playerAlive[0]?0:1] / 760f), 8), new Color(0.35f, 0.86f, 0.69f));
     }
 
     private void DrawBridge()
     {
         Fill(new Rect(66,396,828,101),new Color(.03f,.05f,.10f,.93f));
-        string hint=bridgeStep[0]>=8 && (humanCount==1 || bridgeStep[1]>=8) ? "Ya cruzaron. Los últimos rivales están saltando."
+        string hint=(!playerAlive[0] || bridgeStep[0]>=8) && (!playerAlive[1] || bridgeStep[1]>=8) ? "Ya cruzaron. Los últimos rivales están saltando."
             : humanCount==1 ? "A / ← izquierda   ·   D / → derecha   ·   Tres errores te eliminan."
             : "J1 A/D   ·   J2 ←/→   ·   Elijan un cristal por fila. Tres errores eliminan.";
         Label(new Rect(74,399,812,29),hint,smallStyle);

@@ -3,29 +3,36 @@ using UnityEngine.InputSystem;
 
 public sealed partial class PixelSurvivalGame
 {
-    internal const int FloorRows = 8, FloorLanes = 3, RopeTurns = 12;
+    internal const int RopeTurns = 20;
     internal struct RopeRider
     {
         public int place;
         public bool jumped;
         public float height, jumpAt, decision;
     }
-    internal struct FloorRider
+    internal struct Finalist
     {
-        public int row, lane, fromLane;
-        public float travel, nextMove;
-        public bool airborne;
+        public Vector2 pos, velocity, facing;
+        public float takeoffHeight,airborne, recovery, dodge, nextAttack, hurt, attack, pickup;
+        public bool pushing,running,windup;
+        public float commitAt;
+        public int hp, item;
     }
-
+    private Finalist[] finalists;
+    private int champion;
+    private bool towers;
     private float[] bridgeFallAt, riderOutAt;
     private RopeRider[] ropeSlots;
-    private FloorRider[] floorRiders;
-    private float[,] tileDeadline;
     private int ropeTurn;
     private float ropePhase;
     private bool ropeChecked, isPractice;
     private Trial practiceTrial;
-    private const float JumpWindowStart = .60f, RopeContact = .83f;
+    private const float RopeContact=.83f;
+    private const float RopeDuration=35.86f;
+    private readonly float[] dialOffset=new float[2], targetPhase=new float[2];
+    private readonly string[] dialResult=new string[2];
+    private float RotationSeconds=>2.12f-(2.12f*RopeTurns-RopeDuration)*2f*ropeTurn/(RopeTurns*(RopeTurns-1));
+    private float SuccessWidth=>.15f-.035f*ropeTurn/(RopeTurns-1);
 
     private bool RiderAlive(int slot) => slot < 2 ? slot < humanCount && playerAlive[slot] : botRunnerAlive[slot-2];
 
@@ -43,7 +50,7 @@ public sealed partial class PixelSurvivalGame
     {
         Fill(new Rect(155,110,650,320),new Color(.04f,.07f,.12f,.96f));
         Label(new Rect(170,135,620,54),TrialNames[(int)practiceTrial],titleStyle);
-        Label(new Rect(180,205,600,60),practiceTrial==Trial.Rope?"Doce vueltas. Cada participante responde por su salto.":"Una pulsación por barrido. Tira dentro del verde.",bodyStyle);
+        Label(new Rect(180,205,600,60),practiceTrial==Trial.Rope?"Veinte vueltas. Cada participante responde por su salto.":"Un tirón por vuelta. Pulsa cuando la aguja entre en verde. El centro dorado da más fuerza.",bodyStyle);
         for (int n=1;n<=2;n++)
             if (GUI.Button(new Rect(185+(n-1)*305,285,285,55),n==1?"UN JUGADOR":"DOS JUGADORES",buttonStyle))
             {
@@ -70,6 +77,11 @@ public sealed partial class PixelSurvivalGame
     {
         ropePhase=0;
         ropeChecked=false;
+        for(int p=0;p<2;p++){
+            ResetDial(p);
+
+            dialResult[p]="";
+        }
         for(int slot=0;slot<ropeSlots.Length;slot++)
         {
             ropeSlots[slot].jumped=false;
@@ -82,10 +94,10 @@ public sealed partial class PixelSurvivalGame
 
     private void UpdateRopeRound(Keyboard keys,float dt)
     {
-        float period=Mathf.Max(1.52f,2.65f-.09f*ropeTurn);
+        float period=RotationSeconds;
         float previous=ropePhase;
         ropePhase+=dt/period;
-        if(previous<JumpWindowStart && ropePhase>=JumpWindowStart) Chime(1.5f);
+        if(previous<.47f && ropePhase>=.47f) Chime(1.5f);
         if(!ropeChecked)
         {
             for(int slot=0;slot<ropeSlots.Length;slot++)
@@ -95,9 +107,15 @@ public sealed partial class PixelSurvivalGame
                     : slot==1 ? Pressed(keys,Key.Enter)||Pressed(keys,Key.UpArrow)
                     : ropePhase>=ropeSlots[slot].decision;
                 if(!press) continue;
-                if(ropePhase<JumpWindowStart || previous>=RopeContact) { EliminateRider(slot); continue; }
+                if(slot<2){
+                    // Accept the mark visible when the press was made, including a sweep between rendered frames.
+                    float error=DialError(slot,previous,Mathf.Min(ropePhase,RopeContact));
+                    if(error>SuccessWidth*.5f || previous>=RopeContact){dialResult[slot]="TROPIEZO";EliminateRider(slot);continue;}
+                    bool perfect=error<=SuccessWidth*.18f;
+                    dialResult[slot]=perfect?"¡PERFECTO!":"CORRECTO";Chime(perfect?1.85f:1.28f);
+                } else if(ropeSlots[slot].decision>=RopeContact || previous>=RopeContact) continue;
                 ropeSlots[slot].jumped=true;
-                ropeSlots[slot].jumpAt=ropePhase;
+                ropeSlots[slot].jumpAt=Mathf.Min(ropePhase,.70f);
             }
             if(ropePhase>=RopeContact)
             {
@@ -114,18 +132,54 @@ public sealed partial class PixelSurvivalGame
             }
         if(!playerAlive[0] && !playerAlive[1]) { CompleteTrial(false,"La cuerda alcanzó al último jugador."); return; }
         if(ropePhase<1f) return;
-        if(++ropeTurn==RopeTurns) CompleteTrial(true,"Doce vueltas superadas. Los supervivientes dejan la pasarela.");
-        else ResetRotation();
+        if(++ropeTurn==RopeTurns) CompleteTrial(true,"Veinte vueltas superadas. Los supervivientes dejan la pasarela.");
+        else { float excess=(ropePhase-1f)*period; ResetRotation(); ropePhase=excess/RotationSeconds; }
+    }
+
+    private void ResetDial(int p)
+    {
+        dialOffset[p]=Random.value;
+        targetPhase[p]=Random.Range(.59f,.73f);
+    }
+
+    private float DialError(int p,float previous,float current)
+    {
+        return Mathf.Abs(targetPhase[p]-Mathf.Clamp(targetPhase[p],previous,current));
+    }
+
+    private void DrawTimingDial(Vector2 c,int p,float phase,float width)
+    {
+        for(int i=0;i<96;i++){
+            float u=i/96f, a=(u+dialOffset[p])*Mathf.PI*2;
+            float error=Mathf.Abs(Mathf.DeltaAngle(u*360,targetPhase[p]*360))/360;
+            Color color=error<width*.18f?Color.yellow:error<width*.5f?Color.green:Color.gray;
+            Vector2 mark=c+new Vector2(Mathf.Sin(a),-Mathf.Cos(a))*32;
+            CookieMark(mark,5,new Color(.10f,.14f,.19f));
+            CookieMark(mark,3,color);
+        }
+        float angle=(phase+dialOffset[p])*2*Mathf.PI;
+        Vector2 dir=new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle));
+        for(int n=0;n<=31;n+=2) CookieMark(c+dir*n,4,new Color(.10f,.14f,.19f));
+        for(int n=0;n<=31;n+=2) CookieMark(c+dir*n,2,Color.white);
+    }
+
+    private void TimingCaption(Rect position,string text)
+    {
+        GUI.color=new Color(.055f,.075f,.105f);
+        GUI.Label(new Rect(position.x+1,position.y+1,position.width,position.height),text,smallStyle);
+        GUI.color=Color.white;
+        GUI.Label(position,text,smallStyle);
     }
 
     private void DrawRopeRound()
     {
-        bool jump=ropePhase>=JumpWindowStart && ropePhase<RopeContact;
-        Fill(new Rect(296,99,368,46),jump?new Color(.05f,.48f,.29f):new Color(.05f,.08f,.15f,.94f));
-        Label(new Rect(300,100,360,44),jump?"¡SALTA AHORA!":ropeChecked?"PASÓ LA CUERDA":"PREPÁRATE",bodyStyle);
-        string status=humanCount==2 ? $"   ·   J1 {(playerAlive[0]?"en juego":"fuera")} / J2 {(playerAlive[1]?"en juego":"fuera")}" : "";
-        Fill(new Rect(58,422,844,70),new Color(.03f,.06f,.10f,.94f));
-        Label(new Rect(68,424,824,64),$"Vuelta {ropeTurn+1}/{RopeTurns}{status}\nSalta al aviso verde. Un fallo te elimina.  J1 ESPACIO o W"+(humanCount==2?"  ·  J2 ENTER o ↑":""),smallStyle);
+        int displays=humanCount;
+        for(int p=0;p<displays;p++){
+            Vector2 c=new Vector2(displays==1?480:338+p*284,392);
+            DrawTimingDial(c,p,ropePhase,SuccessWidth);
+            TimingCaption(new Rect(c.x-120,425,240,28),$"J{p+1} · {(playerAlive[p]?dialResult[p]:"FUERA")} · {(p==0?"ESPACIO":"ENTER")}");
+        }
+        TimingCaption(new Rect(95,455,770,30),$"Pulsa en verde · Dorado: perfecto · Vuelta {ropeTurn+1}/{RopeTurns} · {Mathf.CeilToInt(Mathf.Max(0,RopeDuration-trialTime))} s");
         if(isPractice && GUI.Button(new Rect(12,12,122,31),"Volver al menú")) screen=Screen.Title;
     }
 
@@ -135,85 +189,145 @@ public sealed partial class PixelSurvivalGame
         System.Array.Fill(riderOutAt,float.NegativeInfinity);
     }
 
-    private void PrepareFloor()
+    internal static Vector2 TowerCenter(int tower,float now) =>
+        new Vector2((tower-1)*5.8f,tower==1?1.25f*Mathf.Sin(now*.72f):0);
+    internal static float RoofHeight(int tower)=>tower==1?1.05f:tower==2?.55f:.08f;
+    internal static int Roof(Vector2 pos,float now)
+    {
+        for(int t=0;t<3;t++){
+            Vector2 d=pos-TowerCenter(t,now);
+            if(Mathf.Abs(d.x)<=2.30f && Mathf.Abs(d.y)<=(t==1?2.35f:3.2f)) return t;
+        }
+        if(pos.x>=-3.52f && pos.x<=-2.40f && Mathf.Abs(pos.y-2.55f)<=.40f)return 0;
+        return -1;
+    }
+    private bool[] supplies;
+    private void PrepareFinal()
     {
         ResetEliminations();
-        tileDeadline=new float[FloorRows,FloorLanes];
-        for(int row=0;row<FloorRows;row++)
-            for(int lane=0;lane<FloorLanes;lane++) tileDeadline[row,lane]=float.PositiveInfinity;
-        // Each broken row is approached from a complete row, so every lane has a reachable landing.
-        for(int row=1;row<FloorRows;row+=2) tileDeadline[row,row==3?1:Random.Range(0,FloorLanes)]=-10f;
-        floorRiders=new FloorRider[2+rivalBots];
-        for(int i=0;i<floorRiders.Length;i++)
-        {
-            floorRiders[i].row=-1;
-            floorRiders[i].lane=i==0?1:i%3;
-            floorRiders[i].nextMove=Random.Range(1.9f,3.7f);
+        champion=-1; towers=LivingHumans==2;
+        supplies=new[]{true,true,true};
+        finalists=new Finalist[2+rivalBots];
+        int rank=0;
+        for(int i=0;i<finalists.Length;i++){
+            if(!RiderAlive(i)) continue;
+            int tower=rank%3;
+            float angle=(rank/3)*2.4f+(i==1?1f:0);
+            finalists[i]=new Finalist{hp=4, facing=Vector2.right,
+                pos=towers?TowerCenter(tower,0)+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*1.35f:
+                new Vector2(5.6f*Mathf.Cos(rank*2.4f),3.2f*Mathf.Sin(rank*2.4f)),
+                nextAttack=.8f+.08f*(rank%8)};
+            rank++;
         }
     }
-
-    private const float FlightSeconds=.52f, TileLife=1.75f;
-
-    private void LaunchFloorJump(int slot,int direction)
+    private Vector2 SupplyPosition(int n)=>towers?TowerCenter(n,trialTime):new Vector2((n-1)*4f,-1.4f);
+    private int NearestOpponent(int i)
     {
-        ref FloorRider rider=ref floorRiders[slot];
-        rider.fromLane=rider.lane;
-        rider.lane=Mathf.Clamp(rider.lane+direction,0,FloorLanes-1);
-        rider.row++;
-        rider.airborne=true;
-        rider.travel=0;
+        int best=-1;float distance=float.PositiveInfinity;
+        for(int j=0;j<finalists.Length;j++){
+            if(i==j || !RiderAlive(j)) continue;
+            float d=(finalists[i].pos-finalists[j].pos).sqrMagnitude;
+            if(d<distance){distance=d;best=j;}
+        }
+        return best;
     }
-
-    private void UpdateFloor(Keyboard keys,float dt)
+    private void Strike(int i,int j,bool push)
     {
-        for(int slot=0;slot<floorRiders.Length;slot++)
-        {
-            ref FloorRider rider=ref floorRiders[slot];
-            if(!RiderAlive(slot)) continue;
-            if(rider.airborne)
-            {
-                rider.travel=Mathf.Min(1,rider.travel+dt/FlightSeconds);
-                if(rider.travel<1) continue;
-                rider.airborne=false;
-                if(rider.row==FloorRows) { if(slot<2) { playerWon[slot]=true; Chime(1.6f); } continue; }
-                ref float deadline=ref tileDeadline[rider.row,rider.lane];
-                if(deadline>trialTime)
-                {
-                    deadline=Mathf.Min(deadline,trialTime+TileLife);
-                    if(slot<2) Chime(1.08f+.035f*rider.row);
+        ref var a=ref finalists[i];
+        a.pushing=push; a.attack=.32f; a.nextAttack=trialTime+(push?.9f:.66f);
+        if(j<0) return;
+        ref var b=ref finalists[j];
+        Vector2 offset=b.pos-a.pos;
+        if(offset.magnitude>(a.item==1?2.15f:1.65f) || b.dodge>0 || b.airborne>.25f) return;
+        Vector2 dir=offset.sqrMagnitude>.001f?offset.normalized:a.facing;
+        b.velocity=dir*(push?10f:3.6f); b.hurt=.27f;
+        if(!push){int damage=a.item==1?2:1;if(b.item==2){damage=0;b.item=0;} b.hp-=damage;}
+        if(i<2 || j<2) Chime(push?.75f:.56f);
+        if(b.hp<=0) EliminateRider(j);
+    }
+    private void UpdateFinal(Keyboard keys,float dt)
+    {
+        for(int i=0;i<finalists.Length;i++){
+            if(!RiderAlive(i)) continue;
+            ref var f=ref finalists[i]; int rival=NearestOpponent(i);
+            if(rival<0) break;
+            Vector2 target=finalists[rival].pos;
+            bool human=i<2;
+            Vector2 direction; bool jump, dodge, attack, push,run;
+            if(human){
+                var input=controls[i];
+                direction=ArenaView.GroundInput(input.Direction(keys));
+                jump=Pressed(keys,input.Action); dodge=Pressed(keys,input.Dodge);
+                attack=Pressed(keys,input.Attack); push=Pressed(keys,input.Push);
+                run=keys[input.Dodge].isPressed;
+            }else{
+                float distance=Vector2.Distance(f.pos,target);
+                if(f.hp<=2 && f.hurt>0 && !towers && nerve[i-2]<.5f) target=f.pos+(f.pos-target).normalized*2f;
+                if(f.item==0 && distance>2f){
+                    bool guarded=temperament[i-2]==Temperament.Prudente || temperament[i-2]==Temperament.Temeroso;
+                    float best=guarded?5f:3.8f;
+                    for(int n=0;n<3;n++){
+                        if(!supplies[n])continue;
+                        float cost=Vector2.Distance(f.pos,SupplyPosition(n))-(guarded && n==1?1.1f:0);
+                        if(cost<best){best=cost; target=SupplyPosition(n);}
+                    }
                 }
-                rider.nextMove=trialTime+Random.Range(.38f,1.23f);
+                int roof=Roof(f.pos,trialTime), other=Roof(target,trialTime);
+                if(towers && roof>=0 && other>=0 && other!=roof)
+                    target=TowerCenter(roof+(other>roof?1:-1),trialTime);
+                direction=(target-f.pos).normalized;
+                jump=towers && roof>=0 && Roof(f.pos+direction*.65f,trialTime)<0;
+                attack=distance<1.55f; push=towers && attack && nerve[i-2]>.58f && Random.value<.35f;
+                dodge=(finalists[rival].attack>0 || finalists[rival].windup) && distance<2 && craft[i-2]>.6f;
+                run=distance>2;
             }
-            if(rider.row==FloorRows) continue;
-            if(rider.row>=0 && tileDeadline[rider.row,rider.lane]<=trialTime) { EliminateRider(slot); continue; }
-            if(slot<2)
-            {
-                if(!Pressed(keys,slot==0?Key.Space:Key.Enter)) continue;
-                int dir=(keys[slot==0?Key.D:Key.RightArrow].isPressed?1:0)-(keys[slot==0?Key.A:Key.LeftArrow].isPressed?1:0);
-                LaunchFloorJump(slot,dir);
+            int standing=Roof(f.pos,trialTime-dt);
+            if(towers && standing==1 && f.airborne<=0) f.pos+=TowerCenter(1,trialTime)-TowerCenter(1,trialTime-dt);
+            f.running=run && direction.sqrMagnitude>.01f;f.pickup-=dt;
+            f.hurt=Mathf.Max(0,f.hurt-dt); f.attack=Mathf.Max(0,f.attack-dt); f.recovery-=dt; f.dodge-=dt;
+            if(direction.sqrMagnitude>.01f) f.facing=direction;
+            if(jump && f.airborne<=0 && f.hurt<=0){
+                f.airborne=.68f;f.takeoffHeight=towers?RoofHeight(standing):.05f;
             }
-            else if(trialTime>=rider.nextMove)
-            {
-                int best=rider.lane;
-                float bestScore=float.NegativeInfinity;
-                for(int lane=Mathf.Max(0,rider.lane-1);lane<=Mathf.Min(FloorLanes-1,rider.lane+1);lane++)
-                {
-                    float left=rider.row+1==FloorRows?5f:tileDeadline[rider.row+1,lane]-trialTime;
-                    float score=Mathf.Min(4f,left)+Random.value;
-                    if(score>bestScore) { bestScore=score; best=lane; }
-                }
-                LaunchFloorJump(slot,best-rider.lane);
+            if(dodge && f.recovery<=0){f.dodge=.25f; f.recovery=1.45f;f.velocity=f.facing*7f;}
+            if(!human && (attack || push) && trialTime>=f.nextAttack && !f.windup && f.hurt<=0){
+                f.windup=true; f.pushing=push; f.commitAt=trialTime+.24f+.26f*(1f-nerve[i-2]);
+                if(rival<2)Chime(.81f);
+            }
+            if(f.windup){
+                direction*=.2f;
+                if(f.hurt>0){f.windup=false;f.nextAttack=trialTime+.4f;}
+                else if(trialTime>=f.commitAt){f.windup=false;Strike(i,rival,f.pushing);}
+            }else if(human && (attack || push) && trialTime>=f.nextAttack && f.hurt<=0) Strike(i,rival,push);
+            Vector2 step=direction*(f.hurt>0?.8f:run||f.airborne>0?5.2f:3.8f)+f.velocity;
+            f.pos+=step*dt; f.velocity*=Mathf.Exp(-4*dt);f.airborne=Mathf.Max(0,f.airborne-dt);
+            if(towers && f.airborne<=0 && Roof(f.pos,trialTime)<0){EliminateRider(i);continue;}
+            if(!towers){
+                f.pos.x=Mathf.Clamp(f.pos.x,-7,7);f.pos.y=Mathf.Clamp(f.pos.y,-4.2f,4.2f);
+                // The banquet table occupies the north side of the hall.
+                if(Mathf.Abs(f.pos.x)<4.8f) f.pos.y=Mathf.Min(f.pos.y,2.15f);
+            }
+            for(int n=0;n<3;n++) if(supplies[n] && Vector2.Distance(f.pos,SupplyPosition(n))<.82f){
+                supplies[n]=false; f.pickup=.30f; f.item=n==1?2:1;if(human)Chime(1.4f);
             }
         }
-        bool finished=true,won=false;
-        for(int p=0;p<humanCount;p++) { finished &= !playerAlive[p] || playerWon[p]; won |= playerWon[p]; }
-        if(finished || trialTime>=38f) CompleteTrial(won,won?"Llegaste a la plataforma dorada.":"Nadie llegó a la salida antes de que cayera el suelo.");
+        int count=0;
+        for(int i=0;i<finalists.Length;i++) if(RiderAlive(i)){count++;champion=i;}
+        if(count<=1){
+            if(count==0)champion=-1;
+            if(champion>=0 && champion<2)playerWon[champion]=true;
+            CompleteTrial(champion>=0 && champion<2,champion<0?"La arena quedó vacía.":WinnerTitle());
+        }
     }
-
-    private void DrawFloor()
+    private void DrawFinal()
     {
-        Fill(new Rect(42,413,876,84),new Color(.035f,.05f,.09f,.95f));
-        Label(new Rect(52,414,856,77),$"Alcanza la salida dorada · {Mathf.CeilToInt(38f-trialTime)} s\nSalta recto o mantén una dirección al saltar. La loseta naranja está por caer.\nJ1 ESPACIO + A/D"+(humanCount==2?"     J2 ENTER + ←/→":""),smallStyle);
+        Fill(new Rect(30,376,900,120),new Color(.035f,.05f,.09f,.96f));
+        string health="";
+        for(int i=0;i<humanCount;i++) health+=$"   J{i+1} · {(playerAlive[i]?finalists[i].hp+" vidas":"fuera")} · {(finalists[i].item==1?"arma":finalists[i].item==2?"escudo":"sin objeto")}";
+        Label(new Rect(40,378,880,112),(towers?"AZOTEAS · Salta entre torres":"CENA · Sobrevive al último duelo")+health+
+            "\nJ1 WASD · F golpe · G empujón · Espacio salto · Mayús esquiva/carrera"+
+            (humanCount==2?"\nJ2 Flechas · Punto golpe · Coma empujón · Enter salto · Mayús der. esquiva/carrera":"")+
+            "\nPasa sobre un objeto para recogerlo. Gana el último en pie.",smallStyle);
     }
 
     private void DrawWelcome()
@@ -227,17 +341,18 @@ public sealed partial class PixelSurvivalGame
         Label(new Rect(80,462,800,27),"DORMITORIO   ·   ESPACIO para saltar la cinemática",smallStyle);
     }
 
-    private string WinnerTitle()=>humanCount==2 && playerWon[0] && playerWon[1] ? "J1 Y J2 · GANADORES"
-        : playerWon[1] ? "J2 · GANADOR" : "J1 · GANADOR";
+    private string WinnerTitle()=>champion>=2 ? $"PARTICIPANTE {champion+humanCount-1:000} · GANADOR" : $"J{champion+1} · GANADOR";
+
+    private const float ExitDuration=12f;
 
     private void DrawVictory()
     {
         Fill(new Rect(0,0,960,43),new Color(.02f,.03f,.045f,.96f));
         Fill(new Rect(0,421,960,119),new Color(.02f,.03f,.045f,.96f));
-        string line=phaseTime<3 ? "El último panel cae. En el palco se apagan las luces."
-            : phaseTime<6 ? "Se abre la salida. Esta vez nadie da la orden de volver."
-            : WinnerTitle();
-        Label(new Rect(50,430,860,57),line,phaseTime<6?bodyStyle:titleStyle);
+        string line=phaseTime<3 ? "Suena la campana final. En el palco se apagan las luces."
+            : phaseTime<6 ? "Un guardia acompaña al ganador hasta la limusina negra."
+            : phaseTime<8.2f ? "El ganador sube al asiento trasero." : WinnerTitle();
+        Label(new Rect(50,430,860,57),line,phaseTime<8.2f?bodyStyle:titleStyle);
         Label(new Rect(70,490,820,30),"ESPACIO para pasar al desenlace",smallStyle);
     }
 }

@@ -13,6 +13,7 @@ public static class StageLayoutReview
     static StageLayoutReview(){ EditorApplication.update+=Tick; }
     public static void Run()
     {
+        BuildContestantAnimator.Create();
         EditorSceneManager.OpenScene("Assets/0_0Scenes/LaUltimaRonda.unity");
         SessionState.SetBool("StageLayoutReview",true);
         EditorApplication.EnterPlaymode();
@@ -21,8 +22,8 @@ public static class StageLayoutReview
     static T Read<T>(object o,string n)=>(T)o.GetType().GetField(n,Private).GetValue(o);
     static object Call(object o,string n,params object[] a)=>o.GetType().GetMethod(n,Private).Invoke(o,a);
     static void Check(bool ok,string msg){if(!ok) throw new Exception(msg);}
-    static readonly int[] PreviewTrials = {0,2,4};
-    static readonly string[] PreviewNames = {"Meta","Carrusel","Cuerda"};
+    static readonly int[] PreviewTrials = {0,2,4,1,7,7,6};
+    static readonly string[] PreviewNames = {"Meta","Carrusel","Cuerda","Antesala","Cena","Azoteas","Salto"};
     static int preview = -1, captureAfter;
 
     static void PreparePreview(PixelSurvivalGame game)
@@ -31,6 +32,8 @@ public static class StageLayoutReview
         var alive = Read<bool[]>(game,"botRunnerAlive");
         // Deliberately leave only even roster indices alive to check team assignment.
         for (int i=0;i<alive.Length;i++) alive[i] = i%2==0;
+        if(preview==4) Read<bool[]>(game,"playerAlive")[0]=false;
+        if(preview>=4) for(int i=4;i<alive.Length;i++) alive[i]=false;
         Call(game,"BeginTrial",PreviewTrials[preview]);
         if (preview==0)
         {
@@ -125,16 +128,20 @@ public static class StageLayoutReview
         try
         {
             int shapes = 0;
-            for (int round = 0; round < 4; round++)
+            for (int round = 0; round < 24 && (round<4 || shapes!=15); round++)
             {
                 int players = 1 + round % 2;
                 Call(game, "StartGame", players);
                 Call(game, "BeginTrial", 1);
-                shapes |= 1 << Read<int>(game, "cookieShape");
+
                 var path = Read<Vector2[]>(game, "cookiePath");
                 for (int p = 0; p < players; p++)
                 {
                     Check(Read<int>(game, "cookiePlayer") == p, "Cookie turn handoff");
+                    Check(Read<int>(game,"chosenDoor")==-1,"Door carried over");
+                    Call(game,"ChooseCookieDoor",p);
+                    Move(path[0],false,1f);
+                    shapes |= 1 << Read<int>(game,"cookieShape");
                     var fractures = Read<Vector2[][]>(game, "cookieFractures");
                     Check(fractures.All(f => f == null), "Cracks carried into a fresh cookie");
                     Move(path[0], false, 60f);
@@ -169,6 +176,8 @@ public static class StageLayoutReview
                         }
                         Move(path[i], true);
                     }
+                    Check(Read<float>(game,"sugarLift")>0,"No cookie release animation");
+                    Move(path[0],true,.7f);
                     if (p + 1 < players)
                     {
                         Move(path[0], true);
@@ -180,6 +189,8 @@ public static class StageLayoutReview
             }
             Check(shapes == 15, "Missing cookie shape");
             Call(game, "BeginTrial", 1);
+            Call(game,"StartGame",1); Call(game,"BeginTrial",1); Call(game,"ChooseCookieDoor",0);
+            Move(Vector2.zero,false,1f);
             var edge = Read<Vector2[]>(game, "cookiePath");
             for (int crack = 0; crack < 3; crack++)
             {
@@ -195,6 +206,8 @@ public static class StageLayoutReview
             Move(edge[0], true, .5f);
             Check(Read<object>(game, "screen").ToString() == "GameOver", "Third crack should break the cookie");
             Call(game, "BeginTrial", 1);
+            Call(game,"StartGame",1); Call(game,"BeginTrial",1); Call(game,"ChooseCookieDoor",2);
+            Move(Vector2.zero,false,1f);
             Vector2 start = Read<Vector2[]>(game, "cookiePath")[0];
             Move(start, false);
             Move(start, true);
@@ -211,6 +224,103 @@ public static class StageLayoutReview
         }
     }
 
+    private static void ValidateSurvival(PixelSurvivalGame g)
+    {
+        var oldRouting=InputSystem.settings.editorInputBehaviorInPlayMode;
+        var oldBackground=InputSystem.settings.backgroundBehavior;
+        InputSystem.settings.editorInputBehaviorInPlayMode=InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        InputSystem.settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
+        var previous=Keyboard.current;
+        var keyboard=InputSystem.AddDevice<Keyboard>();
+        void Keys(params Key[] keys){
+            InputSystem.QueueStateEvent(keyboard,new KeyboardState(keys));
+            InputSystem.Update();
+        }
+        try{
+            for(int lost=0;lost<2;lost++){
+                Call(g,"StartGame",2); Call(g,"BeginTrial",0);
+                Call(g,"StartGuardShot",lost); Call(g,"UpdateRedLight",keyboard,.5f);
+                Check(!Read<bool[]>(g,"playerAlive")[lost] && Read<bool[]>(g,"playerAlive")[1-lost],"Shot eliminated teammate");
+                Call(g,"BeginTrial",1);
+                Check(Read<int>(g,"cookiePlayer")==1-lost,"Dead contestant received a cookie");
+            }
+            Call(g,"StartGame",2);Call(g,"BeginTrial",1);
+            Call(g,"FinishCookie",false);
+            Check(Read<int>(g,"cookiePlayer")==1 && Read<object>(g,"screen").ToString()=="Round","Cookie loss stopped partner");
+            Call(g,"FinishCookie",true);
+            Check(Read<object>(g,"screen").ToString()=="Result" && !Read<bool[]>(g,"playerAlive")[0],"Cookie survivor failed");
+            Call(g,"StartGame",2);Call(g,"BeginTrial",1);Call(g,"FinishCookie",true);Call(g,"FinishCookie",false);
+            Check(Read<bool[]>(g,"playerAlive")[0] && !Read<bool[]>(g,"playerAlive")[1],"Second cookie loss propagated");
+            for(int mask=0;mask<4;mask++){
+                Call(g,"StartGame",2); Call(g,"BeginTrial",6); Keys();
+                var targets=Read<float[]>(g,"targetPhase");
+                targets[0]=.64f; targets[1]=.72f;
+                Keys((mask&1)!=0?Key.Space:Key.None);Call(g,"UpdateRopeRound",keyboard,.64f*2.12f);
+                Keys((mask&2)!=0?Key.Enter:Key.None);Call(g,"UpdateRopeRound",keyboard,.08f*2.12f);
+                Keys();Call(g,"UpdateRopeRound",keyboard,.12f*2.12f);
+                var alive=Read<bool[]>(g,"playerAlive");
+                Check(alive[0]==((mask&1)!=0) && alive[1]==((mask&2)!=0),"Independent rope input "+mask);
+                if(mask==0){Check(Read<object>(g,"screen").ToString()=="GameOver","Both out");continue;}
+                float total=0;
+                for(int turn=0;turn<20;turn++){
+                    g.GetType().GetField("ropeTurn",Private).SetValue(g,turn);
+                    total+=(float)g.GetType().GetProperty("RotationSeconds",Private).GetValue(g);
+                }
+                Check(Mathf.Abs(total-35.86f)<.01f,"Rope duration");
+                Call(g,"BeginTrial",7); Call(g,"LateUpdate");
+                Check(Read<bool>(g,"towers")==(mask==3),"Final route "+mask);
+            }
+            Call(g,"StartGame",1);Call(g,"BeginTrial",6);
+            float seconds=0;
+            while(seconds<38 && Read<object>(g,"screen").ToString()=="Round"){
+                float phase=Read<float>(g,"ropePhase"),target=Read<float[]>(g,"targetPhase")[0];
+                float period=(float)g.GetType().GetProperty("RotationSeconds",Private).GetValue(g);
+                const float dt=.04f;
+                Keys(phase<=target && phase+dt/period>=target ? Key.Space:Key.None);
+                Call(g,"UpdateRopeRound",keyboard,dt); seconds+=dt;
+            }
+            Check(Read<object>(g,"screen").ToString()=="Result" && Mathf.Abs(seconds-35.86f)<.09f,"Full rope run drifted: "+seconds);
+            Call(g,"StartGame",1);
+            var bots=Read<bool[]>(g,"botRunnerAlive");
+            for(int b=0;b<bots.Length;b++) bots[b]=b<2;
+            Call(g,"BeginTrial",7);
+            Call(g,"EliminateRider",0);
+            for(int i=1;i<=2400 && Read<object>(g,"screen").ToString()=="Round";i++){
+                g.GetType().GetField("trialTime",Private).SetValue(g,i*.05f);
+                Call(g,"UpdateFinal",keyboard,.05f);
+            }
+            Check(Read<int>(g,"champion")>=2 && bots.Count(v=>v)==1 && Read<object>(g,"screen").ToString()=="Victory","NPC duel did not produce one winner");
+            Call(g,"StartGame",2); Call(g,"BeginTrial",0);
+            foreach(int victim in new[]{0,3}){
+                float lane=victim==0?-2.3f:-5.25f;
+                g.GetType().GetField("bullyLane",Private).SetValue(g,lane);
+                g.GetType().GetField("bullyWindup",Private).SetValue(g,.01f);
+                g.GetType().GetField("shoveTarget",Private).SetValue(g,victim);
+                Call(g,"UpdateTrackRival",.02f);
+                Check(Read<float[]>(g,"raceImpulse")[victim]<0 && Read<float[]>(g,"staggerUntil")[victim]>0,"Missing shove on slot "+victim);
+            }
+            Call(g,"BeginTrial",7);
+            System.Array.Clear(Read<bool[]>(g,"botRunnerAlive"),0,50);
+            var fighters=Read<Array>(g,"finalists");
+            void SetFighter(int id,string field,object value){
+                var data=fighters.GetValue(id);
+                data.GetType().GetField(field).SetValue(data,value);fighters.SetValue(data,id);
+            }
+            SetFighter(0,"pos",new Vector2(-6,0));SetFighter(1,"pos",new Vector2(-5.5f,0));
+            SetFighter(0,"item",1);SetFighter(1,"hp",2);SetFighter(1,"dodge",.2f);
+            Call(g,"Strike",0,1,false);
+            Check(Read<bool[]>(g,"playerAlive")[1],"Dodge ignored");
+            SetFighter(1,"dodge",0f);Call(g,"Strike",0,1,false);Keys();Call(g,"UpdateFinal",keyboard,.02f);
+            Check(Read<int>(g,"champion")==0 && Read<object>(g,"screen").ToString()=="Victory","Last human did not win");
+            Debug.Log("SURVIVAL_PASS full 35.86s round, all four rope outcomes, cookie handoffs, shots, shoves, dodge, both finals, human and NPC victories");
+        }finally{
+            InputSystem.RemoveDevice(keyboard);
+            if(previous!=null)previous.MakeCurrent();
+            InputSystem.settings.backgroundBehavior=oldBackground;
+            InputSystem.settings.editorInputBehaviorInPlayMode=oldRouting;
+        }
+    }
+
     public static void Validate(PixelSurvivalGame g)
     {
         UnityEngine.Random.InitState(3079);
@@ -219,12 +329,12 @@ public static class StageLayoutReview
         var root=Read<Transform>(stage,"stageRoot");
         Call(g,"StartGame",1); Call(g,"BeginTrial",0); Call(g,"LateUpdate");
         var cast=Read<System.Collections.Generic.List<GameObject>>(stage,"actors");
-        Check(cast[0].GetComponent<SpriteRenderer>().sprite.texture.name=="Green_Unarmed","Missing contestant");
+        Check(cast[0].GetComponent<SpriteRenderer>().sprite.texture.name=="Green_Unarmed_Hair_237","Missing contestant");
         var contestants = cast.Where(a => a.activeSelf && a.transform.Find("Dorsal") != null).ToArray();
         string Badge(GameObject actor)=>actor.transform.Find("Dorsal").GetComponent<SpriteRenderer>().sprite.name;
         Check(contestants.Length == 51 && contestants.Select(Badge).Distinct().Count()==51,"Duplicate solo participant numbers");
         Check(Badge(cast[0])=="001" && Badge(cast[2])=="002","Solo roster numbering");
-        Check(contestants.Select(a=>a.GetComponent<SpriteRenderer>().sprite.texture).Distinct().Count()==7,"Hair palettes missing");
+        Check(contestants.Select(a=>a.GetComponent<SpriteRenderer>().sprite.texture.name).Distinct().Count()==6,"Hair palettes missing");
         Check(cast[cast.Count-1].transform.Find("Dorsal")==null,"Guard has a contestant badge");
         Check(cast[cast.Count-1].GetComponent<SpriteRenderer>().sprite.texture.name=="Red_Rifle","Missing guard");
         var playerImage=cast[0].GetComponent<SpriteRenderer>();
@@ -298,11 +408,17 @@ public static class StageLayoutReview
             Check(p.x>.01f && p.x<.99f && p.y>.02f && p.y<.98f,"Tug cropped");
         }
         Call(g,"BeginTrial",3); Call(g,"LateUpdate");
-        Check(cast.Any(a=>a.GetComponent<SpriteRenderer>().sprite.texture.name=="Green_Flashlight"),"Missing flashlight");
-        Call(g,"BeginTrial",7); Call(g,"LaunchFloorJump",0,0); Call(g,"LateUpdate");
-        Check(cast[0].GetComponent<SpriteRenderer>().sprite.name.Contains("_Jump_"),"Missing airborne pose");
+        Check(cast.Any(a=>a.GetComponent<SpriteRenderer>().sprite.texture.name.StartsWith("Green_Flashlight")),"Missing flashlight");
+        Call(g,"BeginTrial",7); Call(g,"LateUpdate");
+        Check(Read<bool>(g,"towers"),"Two survivors require towers");
+        foreach(int lost in new[]{0,1}){
+            Call(g,"StartGame",2); Read<bool[]>(g,"playerAlive")[lost]=false;
+            Call(g,"BeginTrial",7); Call(g,"LateUpdate");
+            Check(!Read<bool>(g,"towers") && Read<bool[]>(g,"playerAlive")[1-lost],"Solo survivor requires dinner");
+        }
         var vipSkins=root.Cast<Transform>().Where(t=>t.name=="VIP de traje negro" && t.gameObject.activeSelf)
             .Select(t=>t.GetComponent<SpriteRenderer>().sprite.texture.name).Distinct().ToArray();
         Check(vipSkins.Contains("Black_Unarmed") && vipSkins.Contains("Black_Knife"),"Missing VIP variants");
+        ValidateSurvival(g);
     }
 }

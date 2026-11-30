@@ -36,7 +36,7 @@ public sealed partial class PixelSurvivalGame
     private void StartCarouselSpin()
     {
         carouselRound++;
-        int living = humanCount + RemainingRivals();
+        int living = LivingHumans + RemainingRivals();
         // Scatter all four sizes before drawing the remaining rooms.
         for (int d=0; d<capacity.Length; d++)
             capacity[d]=Mathf.Min(living,d<4 ? d+1 : Random.Range(1,5));
@@ -57,10 +57,10 @@ public sealed partial class PixelSurvivalGame
 
     private void PlaceCarouselRiders()
     {
-        int index = 0, living = humanCount + RemainingRivals();
+        int index = 0, living = LivingHumans + RemainingRivals();
         for (int slot=0; slot<carouselRoom.Length; slot++)
         {
-            if (slot==1 && humanCount==1 || slot>=2 && !botRunnerAlive[slot-2]) continue;
+            if (slot<2 && !playerAlive[slot] || slot>=2 && !botRunnerAlive[slot-2]) continue;
             int rings=living>32 ? 3 : 2;
             int ring=index%rings;
             int inRing=(living+rings-1-ring)/rings;
@@ -100,6 +100,7 @@ public sealed partial class PixelSurvivalGame
         if (carouselClock<=3 && Mathf.CeilToInt(carouselClock)<previousSecond) Chime(.8f);
         for (int p=0; p<humanCount; p++)
         {
+            if (!playerAlive[p]) continue;
             Vector2 motion = p==0
                 ? new Vector2((k.dKey.isPressed?1:0)-(k.aKey.isPressed?1:0),(k.wKey.isPressed?1:0)-(k.sKey.isPressed?1:0))
                 : new Vector2((k.rightArrowKey.isPressed?1:0)-(k.leftArrowKey.isPressed?1:0),(k.upArrowKey.isPressed?1:0)-(k.downArrowKey.isPressed?1:0));
@@ -147,7 +148,7 @@ public sealed partial class PixelSurvivalGame
     private bool CarouselGroupsReady()
     {
         for(int p=0;p<humanCount;p++)
-            if(carouselRoom[p]<0 || roomCount[carouselRoom[p]]!=capacity[carouselRoom[p]]) return false;
+            if(playerAlive[p] && (carouselRoom[p]<0 || roomCount[carouselRoom[p]]!=capacity[carouselRoom[p]])) return false;
         int inside=0, places=0;
         for(int d=0;d<capacity.Length;d++)
         {
@@ -155,7 +156,7 @@ public sealed partial class PixelSurvivalGame
             inside+=roomCount[d];
             places+=capacity[d];
         }
-        return inside==Mathf.Min(humanCount+RemainingRivals(),places);
+        return inside==Mathf.Min(LivingHumans+RemainingRivals(),places);
     }
 
     private bool SetCarouselRoom(int slot,int room)
@@ -283,7 +284,9 @@ public sealed partial class PixelSurvivalGame
         string failure=null;
         for (int p=0;p<humanCount;p++)
         {
+            if (!playerAlive[p]) continue;
             int door=carouselRoom[p];
+            if (door<0 || roomCount[door]!=capacity[door]) playerAlive[p]=false;
             if (door<0) failure=$"J{p+1} quedó fuera cuando se cerraron las puertas.";
             else if (roomCount[door]!=capacity[door])
                 failure=$"Puerta {door+1}: había {roomCount[door]}. Se necesitaban exactamente {capacity[door]}.";
@@ -297,7 +300,7 @@ public sealed partial class PixelSurvivalGame
         if (ally>=0 && !botRunnerAlive[ally]) { ally=-1; share=doubleCross=false; }
         carouselPhase=CarouselPhase.Count;
         carouselReport=$"Grupos comprobados · {before-RemainingRivals()} rivales eliminados";
-        if (failure!=null) { CompleteTrial(false,failure); return; }
+        if (LivingHumans==0) { CompleteTrial(false,failure); return; }
         if (carouselRound==CarouselRounds) { CompleteTrial(true,"Tres vueltas superadas. Se abre el pasillo hacia las literas."); return; }
         carouselClock=3f;
         Chime(1.7f);
@@ -317,7 +320,7 @@ public sealed partial class PixelSurvivalGame
         }
         if (carouselPhase==CarouselPhase.Doors) stage25D.DrawCarouselMarkers(roomCount,capacity,smallStyle,humanCount,carouselRoom);
         Fill(new Rect(20,8,920,45),panel);
-        Label(new Rect(22,8,290,44),$"CARRUSEL · VUELTA {carouselRound}/{CarouselRounds}\n{humanCount+RemainingRivals()} participantes",smallStyle);
+        Label(new Rect(22,8,290,44),$"CARRUSEL · VUELTA {carouselRound}/{CarouselRounds}\n{LivingHumans+RemainingRivals()} participantes",smallStyle);
         string call=carouselPhase==CarouselPhase.Doors ? (groupsSettled>0 ? "GRUPOS LISTOS · CIERRE" : $"BUSCA UNA PLAZA    {Mathf.CeilToInt(carouselClock)} s")
             : carouselPhase==CarouselPhase.Count ? "GRUPO CORRECTO" : "EL CARRUSEL ESTÁ GIRANDO";
         Label(new Rect(316,8,615,44),call,titleStyle);
@@ -329,6 +332,7 @@ public sealed partial class PixelSurvivalGame
         }
         for (int p=0;p<humanCount;p++)
         {
+            if (!playerAlive[p]) continue;
             int door=carouselRoom[p];
             string key=p==0?"ESPACIO":"ENTER";
             int near=NearestCarouselDoor(finalPosition[p]);

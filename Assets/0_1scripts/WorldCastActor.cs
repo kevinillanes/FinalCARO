@@ -19,7 +19,8 @@ public sealed class WorldCastActor : MonoBehaviour
         portrait.SetParent(transform,false);
         portrait.localScale=Vector3.one*(bounds.size.y/(1.92f*Mathf.Max(.001f,transform.lossyScale.y)));
         art=new ArenaCharacterArt();
-        pose=new ArenaCharacterPose();
+        bool controlled=GetComponent<PlayerMovement>()!=null;
+        pose=new ArenaCharacterPose(CastSkin.Green_Unarmed,controlled?1:0,controlled?1:0);
     }
 
     private void LateUpdate()

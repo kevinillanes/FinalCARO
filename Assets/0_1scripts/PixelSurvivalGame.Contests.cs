@@ -3,12 +3,15 @@ using UnityEngine.InputSystem;
 
 public sealed partial class PixelSurvivalGame
 {
+    private enum Temperament { Agresivo, Temeroso, Prudente, Competitivo }
+    private Temperament[] temperament;
     private float[] nerve, craft, botClock;
     private int[] botStep, cracks;
     private readonly int[] wounds = new int[2];
-    private static readonly string[] ShapeNames = { "Estrella", "Círculo", "Triángulo", "Cuadrado" };
-    private readonly int[] shapeBag = { 0, 1, 2, 3 };
-    private int shapesLeft, cookieShape;
+    private static readonly string[] ShapeNames = { "Estrella", "Círculo", "Triángulo", "Paraguas" };
+    private int cookieShape, chosenDoor;
+    private int[] botCookieShape, botCookieDoor;
+    private float doorReveal, sugarLift;
     private const int CookieSteps = 240; // Divisible by every polygon's side count and by the five baked sections.
     private const float CookieTolerance = 9f, CookieSeconds = 42f;
     private const float CrackGrowth = .36f, FinalCrackHold = .85f;
@@ -22,7 +25,7 @@ public sealed partial class PixelSurvivalGame
     private readonly float[] fractureStart = new float[3];
     private float cookieVisualTime;
     private readonly Texture2D[,] cookieFaces=new Texture2D[4,6];
-    private readonly float[] pulse = new float[2], shield = new float[2], cooldown = new float[2];
+    private readonly float[] shield = new float[2], cooldown = new float[2];
     private readonly bool[] knownGlass = new bool[8];
     private bool[] nightHostile = new bool[0];
     private bool[] tugAllies = System.Array.Empty<bool>();
@@ -37,11 +40,14 @@ public sealed partial class PixelSurvivalGame
         botRunnerAlive = new bool[rivalBots];
         nerve = new float[rivalBots];
         craft = new float[rivalBots];
+        temperament=new Temperament[rivalBots];
         for (int i = 0; i < rivalBots; i++)
         {
             botRunnerAlive[i] = true;
-            nerve[i] = Random.value;
-            craft[i] = Random.value;
+            var trait=temperament[i]=i==0?Temperament.Agresivo:(Temperament)Random.Range(0,4);
+            nerve[i]=trait==Temperament.Temeroso?Random.Range(.05f,.42f):
+                trait==Temperament.Prudente?Random.Range(.24f,.58f):Random.Range(.56f,1f);
+            craft[i]=trait==Temperament.Prudente || trait==Temperament.Competitivo?Random.Range(.53f,1f):Random.Range(.12f,.82f);
         }
         ballots = yes = no = 0;
         ally = -1;
@@ -54,7 +60,7 @@ public sealed partial class PixelSurvivalGame
         {
             PrepareTugTiming();
             tugAllies = new bool[rivalBots];
-            int allies = humanCount, opponents = 0;
+            int allies = LivingHumans, opponents = 0;
             for (int i = 0; i < rivalBots; i++)
             {
                 if (!botRunnerAlive[i]) continue;
@@ -73,7 +79,7 @@ public sealed partial class PixelSurvivalGame
         for (int p = 0; p < 2; p++)
         {
             wounds[p] = 0;
-            cooldown[p] = shield[p] = pulse[p] = 0f;
+            cooldown[p] = shield[p] = 0f;
             if ((Trial)trialIndex == Trial.Night) finalPosition[p] = new Vector2(-1.5f + 3f*p, -3f);
         }
         for (int i = 0; i < rivalBots; i++)
@@ -111,9 +117,9 @@ public sealed partial class PixelSurvivalGame
             return;
         }
         Label(new Rect(170,168,620,95),"Guardia: «También cuentan los votos de quienes quieren marcharse».\nSe necesita mayoría para continuar. Un empate abre las puertas.",bodyStyle);
-        if (ballots < humanCount)
+        if (ballots < LivingHumans)
         {
-            Label(new Rect(180,275,600,40), $"Turno de J{ballots+1}   ·   {RemainingRivals()+humanCount} votantes",smallStyle);
+            Label(new Rect(180,275,600,40), $"Turno de J{(playerAlive[0]?ballots+1:2)}   ·   {RemainingRivals()+LivingHumans} votantes",smallStyle);
             if (GUI.Button(new Rect(230,345,220,55),"SEGUIR",buttonStyle)) CastVote(true);
             else if (GUI.Button(new Rect(510,345,220,55),"SALIR",buttonStyle)) CastVote(false);
         }
@@ -135,7 +141,7 @@ public sealed partial class PixelSurvivalGame
     {
         Chime(stay?1.3f:.9f);
         if (stay) yes++; else no++;
-        if (++ballots != humanCount) return;
+        if (++ballots != LivingHumans) return;
         for (int i = 0; i < rivalBots; i++)
         {
             if (!botRunnerAlive[i]) continue;
@@ -152,8 +158,8 @@ public sealed partial class PixelSurvivalGame
             case Trial.Carousel: line = phaseTime < 3f ? "Al otro lado del comedor se encienden las bombillas de un carrusel. Los guardias abren las puertas de colores." : "Nerea: «Mira cada puerta. Si marca dos de tres, solo cabe una persona más»."; break;
             case Trial.Night: line = phaseTime < 3f ? "Las bandejas vuelven vacías. Alguien ha escondido las raciones bajo una litera." : "Por los altavoces: «Esta noche los guardias harán el recuento desde fuera»."; break;
             case Trial.Tug: line = "Al amanecer, una cuerda reúne a los supervivientes. Esta vez solo cruzará el equipo que tire al mismo ritmo."; break;
-            case Trial.Rope: line = "Las muñecas darán doce vueltas. Un mal salto te deja fuera; tu compañero puede seguir."; break;
-            case Trial.Final: line = "Los VIP toman asiento. Salta hasta la salida dorada. Cada loseta cede poco después de que alguien la pise."; break;
+            case Trial.Rope: line = "Las muñecas darán veinte vueltas. Un mal salto te deja fuera; tu compañero puede seguir."; break;
+            case Trial.Final: line = towers?"Los VIP observan las tres torres. Salta hacia la azotea móvil, recoge un objeto y protege el borde. Solo queda un ganador.":"Han servido la última cena. Recoge un objeto del salón y sobrevive hasta que quede un participante."; break;
             default: line = "Las puertas se abren sobre ocho pares de cristales. Desde la fila de atrás alguien susurra: «Recuerda dónde pisó el primero»."; break;
         }
         Fill(new Rect(40,365,880,140),new Color(.02f,.03f,.06f,.92f));
@@ -163,30 +169,42 @@ public sealed partial class PixelSurvivalGame
 
     private void CutBotCookie(int i)
     {
-        if (Random.value < .54f + craft[i]*.43f) botStep[i]++;
+        if (Random.value < .62f + craft[i]*.34f - (botCookieShape[i]==3?.14f:botCookieShape[i]==0?.07f:0)) botStep[i]++;
         else if (++cracks[i+2] >= 3) botRunnerAlive[i] = false;
     }
 
     private void PrepareCookie()
     {
-        if (shapesLeft == 0)
-        {
-            for (int i = shapeBag.Length - 1; i > 0; i--)
-            {
-                int j = Random.Range(0, i + 1);
-                (shapeBag[i], shapeBag[j]) = (shapeBag[j], shapeBag[i]);
-            }
-            shapesLeft = shapeBag.Length;
+        botCookieShape = new int[rivalBots]; botCookieDoor=new int[rivalBots];
+        for(int i=0;i<rivalBots;i++){
+            botCookieDoor[i]=nerve[i]>.7f?3:craft[i]>.72f?1:Random.Range(0,4);
+            botCookieShape[i]=Random.Range(0,4);
         }
-        cookieShape = shapeBag[--shapesLeft];
-        for (int i = 0; i <= CookieSteps; i++)
-            cookiePath[i] = CookieRect.center + CookiePoint(i / (float)CookieSteps) * (CookieRect.width / 180f);
-        BeginCookieTurn(0);
+        BeginCookieTurn(playerAlive[0]?0:1);
+    }
+
+    private void ChooseCookieDoor(int door)
+    {
+        if(chosenDoor>=0 || door<0 || door>3) return;
+        chosenDoor=door;
+        doorReveal=.75f;
+        cookieShape=Random.Range(0,4);
+        for(int i=0;i<=CookieSteps;i++)
+            cookiePath[i]=CookieRect.center+CookiePoint(i/(float)CookieSteps)*(CookieRect.width/180f);
+        Chime(1.32f);
+    }
+
+    private void FinishCookie(bool success)
+    {
+        playerAlive[cookiePlayer]=success;
+        if(cookiePlayer==0 && playerAlive[1]) BeginCookieTurn(1);
+        else CompleteTrial(LivingHumans>0,LivingHumans>0?"Las latas de los supervivientes vuelven enteras.":"La última figura se rompió.");
     }
 
     private void BeginCookieTurn(int player)
     {
         cookiePlayer = player;
+        chosenDoor=-1; doorReveal=0; sugarLift=0;
         cookieIndex = 0;
         cookieTracing = cookieStarted = cookieSlipped = false;
         cookieTimeLeft = CookieSeconds;
@@ -200,7 +218,7 @@ public sealed partial class PixelSurvivalGame
         {
             if (!botRunnerAlive[i] || botStep[i] >= 5 || (botClock[i] -= dt) > 0f) continue;
             CutBotCookie(i);
-            botClock[i] = 1.8f - .6f*craft[i];
+            botClock[i] = 1.8f - .6f*craft[i] + .04f*botCookieDoor[i];
         }
         Mouse mouse = Mouse.current;
         Vector2 pointer = mouse != null ? mouse.position.ReadValue() : Vector2.zero;
@@ -212,11 +230,18 @@ public sealed partial class PixelSurvivalGame
 
     private void StepCookieTurn(Vector2 pointer, bool pressed, bool held, float dt)
     {
+        if(chosenDoor<0) return;
+        if(doorReveal>0){doorReveal-=dt;return;}
+        if(sugarLift>0){
+            sugarLift=Mathf.Max(0,sugarLift-dt);
+            if(sugarLift==0)FinishCookie(true);
+            return;
+        }
         cookieVisualTime += dt;
         if (cracks[cookiePlayer] == cookieFractures.Length)
         {
             if (cookieVisualTime - fractureStart[2] >= FinalCrackHold)
-                CompleteTrial(false, $"La tercera grieta rompió la galleta de J{cookiePlayer + 1}.");
+                FinishCookie(false);
             return;
         }
         if (cookieStarted)
@@ -224,7 +249,7 @@ public sealed partial class PixelSurvivalGame
             cookieTimeLeft -= dt;
             if (cookieTimeLeft <= 0f)
             {
-                CompleteTrial(false, $"Se acabó el tiempo de J{cookiePlayer + 1} antes de cerrar el contorno.");
+                FinishCookie(false);
                 return;
             }
         }
@@ -270,13 +295,8 @@ public sealed partial class PixelSurvivalGame
             cookieIndex = Mathf.Max(cookieIndex, nearest);
             if (cookieIndex == CookieSteps)
             {
-                if (cookiePlayer + 1 == humanCount)
-                    CompleteTrial(true, humanCount == 1 ? "La figura salió entera." : "Las dos figuras salieron enteras.");
-                else
-                {
-                    Chime(1.45f);
-                    BeginCookieTurn(cookiePlayer + 1);
-                }
+                Chime(1.65f);
+                cookieTracing=false;sugarLift=.65f;
                 return;
             }
         }
@@ -320,6 +340,12 @@ public sealed partial class PixelSurvivalGame
                 Vector2 end = Vector2.Lerp(path[j],path[j+1],reach-j);
                 DrawSugarSplit(path[j],end,i==2 ? 4f : 2.8f);
             }
+            if(progress<1){
+                for(int chip=0;chip<5;chip++){
+                    Vector2 fling=new Vector2((chip-2)*6,-15-(chip%2)*7)*progress+Vector2.up*12*progress*progress;
+                    CookieMark(path[0]+fling,3.7f*(1-progress)+1,new Color(1,.68f,.25f,1-progress));
+                }
+            }
             // A finer branch opens behind the growing tip.
             if (reach>2f)
             {
@@ -342,12 +368,22 @@ public sealed partial class PixelSurvivalGame
 
     private void DrawCookie()
     {
+        if(chosenDoor<0 || doorReveal>0)
+        {
+            Fill(new Rect(72,382,816,112),new Color(.04f,.07f,.11f,.96f));
+            Label(new Rect(80,382,800,34),$"J{cookiePlayer+1} · Elige una puerta. La figura se sortea al entrar.",smallStyle);
+            for(int d=0;d<4;d++){
+                var rect=new Rect(90+d*196,428,176,48);
+                if(GUI.Button(rect,ShapeNames[d],buttonStyle)) ChooseCookieDoor(d);
+            }
+            return;
+        }
         bool broken = cracks[cookiePlayer] == cookieFractures.Length;
-        string hint = broken ? "La tercera grieta partió la figura."
+        string hint = sugarLift>0 ? "¡Figura intacta!" : broken ? "La tercera grieta partió la figura."
             : cookieTracing ? "Sigue los puntos del borde. Puedes soltar el botón y retomar en la marca blanca."
             : cookieSlipped ? "¡Una grieta! Suelta el botón y vuelve a pulsar en la marca blanca."
             : cookieStarted ? "Para continuar, mantén el botón izquierdo sobre la marca blanca y sigue el borde."
-            : cookiePlayer == 1 ? "¡J1 terminó! Pasa el ratón a J2. Mantén el clic en la marca blanca y sigue los puntos."
+            : cookiePlayer == 1 ? "Turno de J2. Mantén el clic en la marca blanca y sigue los puntos."
             : "Mantén el botón izquierdo en la marca blanca y arrastra por el borde hacia los puntos.";
         Fill(new Rect(48, 98, 864, 43), new Color(.035f, .055f, .085f, .96f));
         Label(new Rect(55, 99, 850, 40), hint, smallStyle);
@@ -357,7 +393,14 @@ public sealed partial class PixelSurvivalGame
         for (int i = cookieIndex / sectionSize * sectionSize; i < cookieIndex; i++)
             CookieMark(cookiePath[i], 4f, new Color(.37f, .95f, .59f));
         DrawCookieFractures();
-        if (!broken)
+        if(sugarLift>0){
+            float t=1-sugarLift/.65f;
+            for(int j=0;j<18;j++){
+                Vector2 p=cookiePath[j*CookieSteps/18];
+                CookieMark(p+(p-CookieRect.center).normalized*(5+22*t)+Vector2.up*(8*t*t),4*(1-t)+1,new Color(1,.89f,.52f,1-t));
+            }
+        }
+        if (!broken && sugarLift<=0)
         {
             for (int i = 4; i <= 12 && cookieIndex + i <= CookieSteps; i += 4)
                 CookieMark(cookiePath[cookieIndex + i], 5f, new Color(.18f, .17f, .12f));
@@ -376,8 +419,19 @@ public sealed partial class PixelSurvivalGame
         Fill(new Rect(point.x - size * .5f, point.y - size * .5f, size, size), color);
     }
 
-    private Vector2 CookiePoint(float t)
+    private static readonly Vector2[] UmbrellaEdge={new Vector2(68,4),new Vector2(48,-5),new Vector2(29,4),new Vector2(8,-4),new Vector2(8,45),new Vector2(1,59),new Vector2(-14,61),new Vector2(-24,50),new Vector2(-19,41),new Vector2(-11,48),new Vector2(-4,44),new Vector2(-4,-4),new Vector2(-29,4),new Vector2(-48,-5),new Vector2(-68,4)};
+    private Vector2 CookiePoint(float t) => ShapePoint(cookieShape,t);
+    internal static Vector2 ShapePoint(int cookieShape,float t)
     {
+        if(cookieShape==3)
+        {
+            float u=Mathf.Repeat(t,1f);
+            if(u<.48f){float angle=Mathf.PI*(1+u/.48f);return new Vector2(68*Mathf.Cos(angle),4+68*Mathf.Sin(angle));}
+            Vector2[] v=UmbrellaEdge;
+            float segment=(u-.48f)/.52f*(v.Length-1);
+            int k=Mathf.Min((int)segment,v.Length-2);
+            return Vector2.Lerp(v[k],v[k+1],segment-k);
+        }
         if(cookieShape==1) return CookieVertex(t,66);
         int sides=cookieShape==0?10:cookieShape==2?3:4;
         float step=Mathf.Repeat(t,1)*sides;
@@ -436,6 +490,7 @@ public sealed partial class PixelSurvivalGame
     {
         for (int p = 0; p < humanCount; p++)
         {
+            if(!playerAlive[p]) continue;
             Vector2 d = p == 0 ? new Vector2((k.dKey.isPressed?1:0)-(k.aKey.isPressed?1:0),(k.wKey.isPressed?1:0)-(k.sKey.isPressed?1:0))
                 : new Vector2((k.rightArrowKey.isPressed?1:0)-(k.leftArrowKey.isPressed?1:0),(k.upArrowKey.isPressed?1:0)-(k.downArrowKey.isPressed?1:0));
             playerMoving[p] = d.sqrMagnitude > 0f;
@@ -447,7 +502,7 @@ public sealed partial class PixelSurvivalGame
         for (int i=0;i<rivalBots;i++)
         {
             if (!botRunnerAlive[i]) continue;
-            int p = humanCount==2 && (botPosition[i]-finalPosition[1]).sqrMagnitude < (botPosition[i]-finalPosition[0]).sqrMagnitude ? 1:0;
+            int p = !playerAlive[0] ? 1 : playerAlive[1] && (botPosition[i]-finalPosition[1]).sqrMagnitude < (botPosition[i]-finalPosition[0]).sqrMagnitude ? 1:0;
             bool hostile = nightHostile[i];
             Vector2 target = hostile ? finalPosition[p] : new Vector2(Mathf.Sin(i+trialTime*.35f)*6f,2f+Mathf.Cos(i*2+trialTime*.4f)*3f);
             if (i==ally && share && !doubleCross) target=finalPosition[p]+Vector2.right;
@@ -465,7 +520,7 @@ public sealed partial class PixelSurvivalGame
             botClock[i] = trialTime + 1.8f;
             if (defended) { if (++botStep[i]>=2) botRunnerAlive[i]=false; }
             else { wounds[p]++; shield[p]=1.4f; cueSpeaker.pitch=.9f; cueSpeaker.PlayOneShot(impactTone); }
-            if (wounds[p]>=3) { CompleteTrial(false,"El equipo cayó antes del recuento."); return; }
+            if (wounds[p]>=3) { playerAlive[p]=false; if(LivingHumans==0){CompleteTrial(false,"Nadie sobrevivió al recuento.");return;} }
         }
         if (trialTime>=NightDuration) CompleteTrial(true,"Se encendieron las luces. El equipo sigue en pie.");
     }
@@ -473,7 +528,7 @@ public sealed partial class PixelSurvivalGame
     private void DrawNight()
     {
         Fill(new Rect(80,98,800,88),new Color(.04f,.05f,.08f,.88f));
-        Label(new Rect(90,98,780,45),"Esquiva a los rivales en naranja. Bloquea al contacto para empujarlos.",bodyStyle);
+        Label(new Rect(90,98,780,45),"Esquiva a los rivales con contorno rojo. Bloquea al contacto para empujarlos.",bodyStyle);
         Label(new Rect(90,144,780,38),"J1 WASD + Espacio   ·   J2 Flechas + Enter   ·   Resiste "+Mathf.CeilToInt(NightDuration-trialTime)+" s",smallStyle);
         if (share && trialTime < 6f) Label(new Rect(120,375,720,45),doubleCross ? "Tu aliado señala tu litera: «¡La ración está ahí!»" : "Tu aliado: «Quédate cerca. Yo cubro tu espalda».",bodyStyle);
         for(int p=0;p<humanCount;p++)
