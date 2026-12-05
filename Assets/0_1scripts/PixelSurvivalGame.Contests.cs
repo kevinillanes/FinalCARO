@@ -27,6 +27,7 @@ public sealed partial class PixelSurvivalGame
     private readonly Texture2D[,] cookieFaces=new Texture2D[4,6];
     private readonly float[] shield = new float[2], cooldown = new float[2];
     private readonly bool[] knownGlass = new bool[8];
+    private int[] nightPursuit;
     private bool[] nightHostile = new bool[0];
     private bool[] tugAllies = System.Array.Empty<bool>();
     private Vector2[] knockback;
@@ -74,6 +75,7 @@ public sealed partial class PixelSurvivalGame
         botStep = new int[rivalBots];
         knockback = new Vector2[rivalBots];
         nightHostile = new bool[rivalBots];
+        nightPursuit=new int[rivalBots];System.Array.Fill(nightPursuit,-1);
         cracks = new int[rivalBots + 2];
         System.Array.Clear(knownGlass, 0, knownGlass.Length);
         for (int p = 0; p < 2; p++)
@@ -157,10 +159,10 @@ public sealed partial class PixelSurvivalGame
             case Trial.Cookie: line = phaseTime < 3f ? "El recuento termina. Bajo cada tapa de metal espera una figura de azúcar." : "Nerea: «Empieza en la marca blanca. Arrastra el ratón por el surco hasta dar la vuelta. A la tercera grieta, la figura se rompe»."; break;
             case Trial.Carousel: line = phaseTime < 3f ? "Al otro lado del comedor se encienden las bombillas de un carrusel. Los guardias abren las puertas de colores." : "Nerea: «Mira cada puerta. Si marca dos de tres, solo cabe una persona más»."; break;
             case Trial.Night: line = phaseTime < 3f ? "Las bandejas vuelven vacías. Alguien ha escondido las raciones bajo una litera." : "Por los altavoces: «Esta noche los guardias harán el recuento desde fuera»."; break;
-            case Trial.Tug: line = "Al amanecer, una cuerda reúne a los supervivientes. Esta vez solo cruzará el equipo que tire al mismo ritmo."; break;
-            case Trial.Rope: line = "Las muñecas darán veinte vueltas. Un mal salto te deja fuera; tu compañero puede seguir."; break;
+            case Trial.Tug: line = "Al amanecer, una cuerda reúne a los supervivientes. La aguja puede invertir el giro. Tira cuando toque el arco blanco."; break;
+            case Trial.Rope: line = "Las muñecas darán veinte vueltas. Sigue la aguja aunque cambie de sentido. Salta en el arco blanco."; break;
             case Trial.Final: line = towers?"Los VIP observan las tres torres. Salta hacia la azotea móvil, recoge un objeto y protege el borde. Solo queda un ganador.":"Han servido la última cena. Recoge un objeto del salón y sobrevive hasta que quede un participante."; break;
-            default: line = "Las puertas se abren sobre ocho pares de cristales. Desde la fila de atrás alguien susurra: «Recuerda dónde pisó el primero»."; break;
+            default: line = "Las puertas se abren sobre ocho pares de cristales. Desde la fila de atrás alguien susurra: «Recuerda dónde pisó el primero. Si compartes panel, pueden empujarte»."; break;
         }
         Fill(new Rect(40,365,880,140),new Color(.02f,.03f,.06f,.92f));
         Label(new Rect(70,374,820,85),line,bodyStyle);
@@ -504,7 +506,25 @@ public sealed partial class PixelSurvivalGame
             if (!botRunnerAlive[i]) continue;
             int p = !playerAlive[0] ? 1 : playerAlive[1] && (botPosition[i]-finalPosition[1]).sqrMagnitude < (botPosition[i]-finalPosition[0]).sqrMagnitude ? 1:0;
             bool hostile = nightHostile[i];
-            Vector2 target = hostile ? finalPosition[p] : new Vector2(Mathf.Sin(i+trialTime*.35f)*6f,2f+Mathf.Cos(i*2+trialTime*.4f)*3f);
+            int civilian=-1;
+            Vector2 target = new Vector2(Mathf.Sin(i+trialTime*.35f)*6f,2f+Mathf.Cos(i*2+trialTime*.4f)*3f);
+            if(hostile){
+                float distance=Vector2.Distance(botPosition[i],finalPosition[p]);
+                if(distance<=3.1f)nightPursuit[i]=p;
+                int chasing=nightPursuit[i];
+                if(chasing>=0 && playerAlive[chasing] && Vector2.Distance(botPosition[i],finalPosition[chasing])<=5.3f){
+                    p=chasing;target=finalPosition[p];
+                }else{
+                    nightPursuit[i]=-1;
+                    float nearest=float.PositiveInfinity;
+                    for(int j=0;j<rivalBots;j++){
+                        if(!botRunnerAlive[j] || nightHostile[j])continue;
+                        float d=(botPosition[j]-botPosition[i]).sqrMagnitude;
+                        if(d<nearest){nearest=d;civilian=j;}
+                    }
+                    if(civilian>=0)target=botPosition[civilian];
+                }
+            }
             if (i==ally && share && !doubleCross) target=finalPosition[p]+Vector2.right;
             Vector2 before=botPosition[i];
             botPosition[i] = ArenaView.MoveBetweenBunks(before,before+knockback[i]*dt);
@@ -512,12 +532,24 @@ public sealed partial class PixelSurvivalGame
             Vector2 waypoint=ArenaView.BunkWaypoint(botPosition[i],target);
             botPosition[i]=ArenaView.MoveBetweenBunks(botPosition[i],Vector2.MoveTowards(botPosition[i],waypoint,dt*(1.1f+nerve[i]*1.35f)));
             if (!hostile || Vector2.Distance(botPosition[i],target)>.85f) continue;
-            bool defended = shield[p]>0 || (share && !doubleCross && ally>=0 && Vector2.Distance(botPosition[ally],target)<1.8f);
+            if(civilian>=0){
+                if(trialTime>=botClock[i]){
+                    botClock[i]=trialTime+1.8f;
+                    lastShove[i+2]=lastShoved[civilian+2]=trialTime;
+                    knockback[civilian]=(target-botPosition[i]).normalized*5f;
+                    if(++botStep[civilian]>=3)botRunnerAlive[civilian]=false;
+                }
+                continue;
+            }
+            if(nightPursuit[i]<0)continue;
+            bool defended = shield[p]>0 || (share && !doubleCross && ally>=0 && botRunnerAlive[ally] && Vector2.Distance(botPosition[ally],target)<1.8f);
             Vector2 away = botPosition[i]-target;
             if (away.sqrMagnitude < .01f) away = Vector2.up;
             knockback[i] = away.normalized * (defended ? 14f : 7f);
             if (botClock[i] > trialTime) continue;
             botClock[i] = trialTime + 1.8f;
+            lastShove[i+2]=trialTime;
+            if(!defended)lastShoved[p]=trialTime;
             if (defended) { if (++botStep[i]>=2) botRunnerAlive[i]=false; }
             else { wounds[p]++; shield[p]=1.4f; cueSpeaker.pitch=.9f; cueSpeaker.PlayOneShot(impactTone); }
             if (wounds[p]>=3) { playerAlive[p]=false; if(LivingHumans==0){CompleteTrial(false,"Nadie sobrevivió al recuento.");return;} }

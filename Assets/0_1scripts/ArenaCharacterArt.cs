@@ -39,7 +39,8 @@ internal sealed class ArenaCharacterArt
     {
         var sprite=CostumeFrame(skin,motion,view,frame,participant,human);
         bool guard=skin==CastSkin.Red_Unarmed || skin==CastSkin.Red_Pistol || skin==CastSkin.Red_Rifle;
-        if(!guard && !hostile) return sprite;
+        bool player=human>0 && !guard;
+        if(!player && !guard && !hostile) return sprite;
         if(enemyFrames.TryGetValue(sprite,out var outlined)) return outlined;
         var original=sprite.texture;
         if(!enemyAtlases.TryGetValue(original,out var atlas)){
@@ -52,7 +53,7 @@ internal sealed class ArenaCharacterArt
                 if(input[i].a!=0) continue;
                 bool edge=(x%Width>0 && input[i-1].a>127) || (x%Width<Width-1 && input[i+1].a>127)
                     || (y%Height>0 && input[i-w].a>127) || (y%Height<Height-1 && input[i+w].a>127);
-                if(edge) output[i]=new Color32(255,48,61,255);
+                if(edge) output[i]=player?new Color32(67,255,128,255):new Color32(255,48,61,255);
             }
             atlas=new Texture2D(w,original.height,TextureFormat.RGBA32,false){
                 name=original.name,filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp

@@ -251,13 +251,53 @@ public static class StageLayoutReview
             Check(Read<object>(g,"screen").ToString()=="Result" && !Read<bool[]>(g,"playerAlive")[0],"Cookie survivor failed");
             Call(g,"StartGame",2);Call(g,"BeginTrial",1);Call(g,"FinishCookie",true);Call(g,"FinishCookie",false);
             Check(Read<bool[]>(g,"playerAlive")[0] && !Read<bool[]>(g,"playerAlive")[1],"Second cookie loss propagated");
+            Call(g,"StartGame",1);Call(g,"BeginTrial",3);
+            var nightBots=Read<bool[]>(g,"botRunnerAlive");
+            Array.Clear(nightBots,0,nightBots.Length);nightBots[0]=nightBots[1]=true;
+            var hostile=Read<bool[]>(g,"nightHostile");hostile[0]=true;hostile[1]=false;
+            var spots=Read<Vector2[]>(g,"botPosition");
+            spots[0]=Vector2.zero;spots[1]=new Vector2(.3f,0);
+            Read<Vector2[]>(g,"finalPosition")[0]=new Vector2(7,0);
+            Read<float[]>(g,"botClock")[0]=0;
+            Call(g,"UpdateNight",keyboard,0f);
+            Check(Read<int[]>(g,"botStep")[1]==1,"Aggressor did not hit a nearby civilian");
+            Read<Vector2[]>(g,"finalPosition")[0]=Vector2.right;
+            Call(g,"UpdateNight",keyboard,0f);
+            Check(Read<int[]>(g,"nightPursuit")[0]==0,"Aggressor ignored the player");
+            Read<Vector2[]>(g,"finalPosition")[0]=new Vector2(7,0);
+            Call(g,"UpdateNight",keyboard,0f);
+            Check(Read<int[]>(g,"nightPursuit")[0]==-1,"Aggressor did not break pursuit");
+            Call(g,"BeginTrial",5);
+            Read<int[]>(g,"bridgeStep")[0]=Read<int[]>(g,"botStep")[0]=1;
+            Read<float[]>(g,"botClock")[0]=-1;
+            Read<float[]>(g,"nerve")[0]=1;
+            g.GetType().GetField("trialTime",Private).SetValue(g,6f);
+            Call(g,"UpdateBridge",keyboard);
+            Check(Read<float[]>(g,"lastShoved")[0]==6,"Adjacent bridge rival did not shove the player");
+            Debug.Log("RIVAL_BEHAVIOR_PASS");
+            Call(g,"BeginTrial",6);
+            foreach(float sign in new[]{-1f,1f})
+            foreach(float turn in new[]{.2f,1f}){
+                Read<float[]>(g,"dialSign")[0]=sign;
+                Read<float[]>(g,"dialTurn")[0]=turn;
+                Read<float[]>(g,"targetPhase")[0]=.66f;
+                float Angle(float time)=>(float)Call(g,"DialPosition",0,time)*360;
+                Check(Mathf.Abs(Mathf.DeltaAngle(Angle(0),Angle(1)))<.001f,"Needle jumped between rotations");
+                Check(Mathf.Abs(Mathf.DeltaAngle(Angle(.66f),315f))<.001f,"Needle missed the fixed target");
+                for(int tick=1;tick<100;tick++){
+                    float time=tick/100f;
+                    float e=(float)Call(g,"DialError",0,time,time);
+                    bool onArc=Mathf.Abs(Mathf.DeltaAngle(Angle(time),315f))<=18f;
+                    Check(onArc==(e<=.05f),"White arc disagrees with input");
+                }
+            }
             for(int mask=0;mask<4;mask++){
                 Call(g,"StartGame",2); Call(g,"BeginTrial",6); Keys();
                 var targets=Read<float[]>(g,"targetPhase");
                 targets[0]=.64f; targets[1]=.72f;
-                Keys((mask&1)!=0?Key.Space:Key.None);Call(g,"UpdateRopeRound",keyboard,.64f*2.12f);
-                Keys((mask&2)!=0?Key.Enter:Key.None);Call(g,"UpdateRopeRound",keyboard,.08f*2.12f);
-                Keys();Call(g,"UpdateRopeRound",keyboard,.12f*2.12f);
+                Keys((mask&1)!=0?Key.Space:Key.None);Call(g,"UpdateRopeRound",keyboard,.64f*1.75f);
+                Keys((mask&2)!=0?Key.Enter:Key.None);Call(g,"UpdateRopeRound",keyboard,.08f*1.75f);
+                Keys();Call(g,"UpdateRopeRound",keyboard,.12f*1.75f);
                 var alive=Read<bool[]>(g,"playerAlive");
                 Check(alive[0]==((mask&1)!=0) && alive[1]==((mask&2)!=0),"Independent rope input "+mask);
                 if(mask==0){Check(Read<object>(g,"screen").ToString()=="GameOver","Both out");continue;}
@@ -266,7 +306,7 @@ public static class StageLayoutReview
                     g.GetType().GetField("ropeTurn",Private).SetValue(g,turn);
                     total+=(float)g.GetType().GetProperty("RotationSeconds",Private).GetValue(g);
                 }
-                Check(Mathf.Abs(total-35.86f)<.01f,"Rope duration");
+                Check(Mathf.Abs(total-29.4f)<.01f,"Rope duration");
                 Call(g,"BeginTrial",7); Call(g,"LateUpdate");
                 Check(Read<bool>(g,"towers")==(mask==3),"Final route "+mask);
             }
@@ -279,7 +319,7 @@ public static class StageLayoutReview
                 Keys(phase<=target && phase+dt/period>=target ? Key.Space:Key.None);
                 Call(g,"UpdateRopeRound",keyboard,dt); seconds+=dt;
             }
-            Check(Read<object>(g,"screen").ToString()=="Result" && Mathf.Abs(seconds-35.86f)<.09f,"Full rope run drifted: "+seconds);
+            Check(Read<object>(g,"screen").ToString()=="Result" && Mathf.Abs(seconds-29.4f)<.09f,"Full rope run drifted: "+seconds);
             Call(g,"StartGame",1);
             var bots=Read<bool[]>(g,"botRunnerAlive");
             for(int b=0;b<bots.Length;b++) bots[b]=b<2;
@@ -312,7 +352,7 @@ public static class StageLayoutReview
             Check(Read<bool[]>(g,"playerAlive")[1],"Dodge ignored");
             SetFighter(1,"dodge",0f);Call(g,"Strike",0,1,false);Keys();Call(g,"UpdateFinal",keyboard,.02f);
             Check(Read<int>(g,"champion")==0 && Read<object>(g,"screen").ToString()=="Victory","Last human did not win");
-            Debug.Log("SURVIVAL_PASS full 35.86s round, all four rope outcomes, cookie handoffs, shots, shoves, dodge, both finals, human and NPC victories");
+            Debug.Log("SURVIVAL_PASS full 29.4s round, all four rope outcomes, cookie handoffs, shots, shoves, dodge, both finals, human and NPC victories");
         }finally{
             InputSystem.RemoveDevice(keyboard);
             if(previous!=null)previous.MakeCurrent();
@@ -396,7 +436,7 @@ public static class StageLayoutReview
         var actors=Read<System.Collections.Generic.List<GameObject>>(stage,"actors").Where(a=>a.activeSelf).ToArray();
         Check(actors.Length==52 && actors.Select(a=>a.transform.position.z).Distinct().Count()==1,"Tug lineup");
         Check(Badge(actors[1])=="002" && Badge(actors[2])=="003" && Badge(actors[^1])=="052","Co-op roster numbering");
-        Check(actors.Select(a=>a.GetComponent<SpriteRenderer>().sprite.texture).Distinct().Count()==7,"Hair lost in pull animation");
+        Check(actors.Select(a=>a.GetComponent<SpriteRenderer>().sprite.texture.name).Distinct().Count()==7,"Hair lost in pull animation");
         Check(actors.All(a=>a.GetComponent<SpriteRenderer>().sprite.name.Contains("_Pull_")),"Missing grip pose");
         stage.PlayTugPull(0,true,1);
         Read<float[]>(stage,"tugPullAt")[0]=Time.time-.26f;

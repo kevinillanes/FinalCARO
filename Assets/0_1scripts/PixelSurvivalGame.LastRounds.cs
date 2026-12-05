@@ -28,11 +28,11 @@ public sealed partial class PixelSurvivalGame
     private bool ropeChecked, isPractice;
     private Trial practiceTrial;
     private const float RopeContact=.83f;
-    private const float RopeDuration=35.86f;
-    private readonly float[] dialOffset=new float[2], targetPhase=new float[2];
+    private const float RopeDuration=29.4f;
+    private readonly float[] targetPhase=new float[2];
     private readonly string[] dialResult=new string[2];
-    private float RotationSeconds=>2.12f-(2.12f*RopeTurns-RopeDuration)*2f*ropeTurn/(RopeTurns*(RopeTurns-1));
-    private float SuccessWidth=>.15f-.035f*ropeTurn/(RopeTurns-1);
+    private float RotationSeconds=>1.75f-(1.75f*RopeTurns-RopeDuration)*2f*ropeTurn/(RopeTurns*(RopeTurns-1));
+    private float SuccessWidth=>.125f-.03f*ropeTurn/(RopeTurns-1);
 
     private bool RiderAlive(int slot) => slot < 2 ? slot < humanCount && playerAlive[slot] : botRunnerAlive[slot-2];
 
@@ -50,7 +50,7 @@ public sealed partial class PixelSurvivalGame
     {
         Fill(new Rect(155,110,650,320),new Color(.04f,.07f,.12f,.96f));
         Label(new Rect(170,135,620,54),TrialNames[(int)practiceTrial],titleStyle);
-        Label(new Rect(180,205,600,60),practiceTrial==Trial.Rope?"Veinte vueltas. Cada participante responde por su salto.":"Un tirón por vuelta. Pulsa cuando la aguja entre en verde. El centro dorado da más fuerza.",bodyStyle);
+        Label(new Rect(180,205,600,60),practiceTrial==Trial.Rope?"Veinte vueltas. Cada participante responde por su salto.":"Un tirón por vuelta. Pulsa en el arco blanco. El centro da más fuerza.",bodyStyle);
         for (int n=1;n<=2;n++)
             if (GUI.Button(new Rect(185+(n-1)*305,285,285,55),n==1?"UN JUGADOR":"DOS JUGADORES",buttonStyle))
             {
@@ -136,33 +136,80 @@ public sealed partial class PixelSurvivalGame
         else { float excess=(ropePhase-1f)*period; ResetRotation(); ropePhase=excess/RotationSeconds; }
     }
 
+    private readonly float[] dialTurn=new float[2], dialSign=new float[2];
+    // Angles are in turns, clockwise from twelve o'clock. Both ends of each
+    // sweep are six o'clock, so starting the next beat never moves the needle.
+    private const float DialStart=.5f, DialTarget=.875f;
+    private float DialPosition(int p,float time)
+    {
+        float t=Mathf.Clamp01(time), sign=dialSign[p], turn=dialTurn[p];
+        float goal=sign>0?DialTarget:DialTarget-1;
+        float peak=targetPhase[p];
+        if(t>=peak) return Mathf.Lerp(goal,DialStart+sign,Mathf.InverseLerp(peak,1,t));
+        if(turn>=1) return Mathf.Lerp(DialStart,goal,t/peak);
+        float corner=DialStart-sign*.11f;
+        if(t<turn) return Mathf.Lerp(DialStart,corner,t/turn);
+        return Mathf.Lerp(corner,goal,Mathf.InverseLerp(turn,peak,t));
+    }
+
     private void ResetDial(int p)
     {
-        dialOffset[p]=Random.value;
+        dialSign[p]=Random.value<.5f?-1:1;
+        dialTurn[p]=Random.value<.48f?Random.Range(.14f,.24f):1f;
         targetPhase[p]=Random.Range(.59f,.73f);
     }
 
     private float DialError(int p,float previous,float current)
     {
-        return Mathf.Abs(targetPhase[p]-Mathf.Clamp(targetPhase[p],previous,current));
+        float closest=Mathf.Clamp(targetPhase[p],previous,current);
+        return Mathf.Abs(Mathf.DeltaAngle(DialPosition(p,closest)*360,DialTarget*360))/360;
     }
+
+    private Vector2 DialCenter(int p)=>new Vector2(humanCount==1?480:320+p*320,380);
 
     private void DrawTimingDial(Vector2 c,int p,float phase,float width)
     {
-        for(int i=0;i<96;i++){
-            float u=i/96f, a=(u+dialOffset[p])*Mathf.PI*2;
-            float error=Mathf.Abs(Mathf.DeltaAngle(u*360,targetPhase[p]*360))/360;
-            Color color=error<width*.18f?Color.yellow:error<width*.5f?Color.green:Color.gray;
-            Vector2 mark=c+new Vector2(Mathf.Sin(a),-Mathf.Cos(a))*32;
-            CookieMark(mark,5,new Color(.10f,.14f,.19f));
-            CookieMark(mark,3,color);
-        }
-        float angle=(phase+dialOffset[p])*2*Mathf.PI;
-        Vector2 dir=new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle));
-        for(int n=0;n<=31;n+=2) CookieMark(c+dir*n,4,new Color(.10f,.14f,.19f));
-        for(int n=0;n<=31;n+=2) CookieMark(c+dir*n,2,Color.white);
-    }
+        GUI.DrawTexture(new Rect(c.x-45,c.y-45,90,90),DialFace(width));
+        var matrix=GUI.matrix;
+        var pivot=new Vector3(c.x,c.y,0);
+        var rotation=Quaternion.Euler(0,0,360*DialPosition(p,phase));
+        GUI.matrix=matrix*Matrix4x4.TRS(pivot,rotation,Vector3.one)*Matrix4x4.Translate(-pivot);
+        Fill(new Rect(c.x-2,c.y-44,4,30),new Color(.39f,.025f,.055f));
+        Fill(new Rect(c.x-1.4f,c.y-44,2.8f,29),new Color(1,.12f,.15f));
+        GUI.matrix=matrix;
 
+        var cap=new Rect(c.x-27,c.y-9,54,18);
+        Fill(cap,new Color(.84f,.86f,.88f));
+        Fill(new Rect(cap.x+1,cap.y+1,52,16),new Color(.045f,.05f,.065f));
+        if(dialKeyStyle==null)dialKeyStyle=new GUIStyle(smallStyle){fontSize=11,fontStyle=FontStyle.Bold,wordWrap=false,padding=new RectOffset()};
+        GUI.Label(cap,p==0?"ESPACIO":"ENTER",dialKeyStyle);
+    }
+    private GUIStyle dialKeyStyle;
+
+    private readonly Texture2D[] dialFaces=new Texture2D[32];
+    private Texture2D DialFace(float width){
+        int key=Mathf.RoundToInt(width*200);
+        if(dialFaces[key]!=null)return dialFaces[key];
+        const int size=144;
+        var pixels=new Color32[size*size];
+        for(int y=0;y<size;y++)
+        for(int x=0;x<size;x++){
+            float dx=x-71.5f,dy=y-71.5f;
+            float r=Mathf.Sqrt(dx*dx+dy*dy);
+            float angle=Mathf.Atan2(dx,dy)/(2*Mathf.PI);
+            float error=Mathf.Abs(Mathf.DeltaAngle(angle*360,DialTarget*360))/360;
+            bool target=error<=key/400f;
+            bool perfect=error<=key*.18f/200;
+            float half=perfect?5.8f:target?4.6f:1.25f;
+            float distance=Mathf.Abs(r-65);
+            if(distance>half+1.5f)continue;
+            Color ink=distance>half?new Color(.09f,.10f,.12f):target?Color.white:new Color(.68f,.70f,.72f);
+            ink.a=Mathf.Clamp01(half+1.5f-distance);
+            pixels[y*size+x]=ink;
+        }
+        var tex=new Texture2D(size,size,TextureFormat.RGBA32,false){filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
+        tex.SetPixels32(pixels);tex.Apply(false,true);return dialFaces[key]=tex;
+    }
     private void TimingCaption(Rect position,string text)
     {
         GUI.color=new Color(.055f,.075f,.105f);
@@ -175,11 +222,11 @@ public sealed partial class PixelSurvivalGame
     {
         int displays=humanCount;
         for(int p=0;p<displays;p++){
-            Vector2 c=new Vector2(displays==1?480:338+p*284,392);
+            Vector2 c=DialCenter(p);
             DrawTimingDial(c,p,ropePhase,SuccessWidth);
             TimingCaption(new Rect(c.x-120,425,240,28),$"J{p+1} · {(playerAlive[p]?dialResult[p]:"FUERA")} · {(p==0?"ESPACIO":"ENTER")}");
         }
-        TimingCaption(new Rect(95,455,770,30),$"Pulsa en verde · Dorado: perfecto · Vuelta {ropeTurn+1}/{RopeTurns} · {Mathf.CeilToInt(Mathf.Max(0,RopeDuration-trialTime))} s");
+        TimingCaption(new Rect(95,455,770,30),$"Pulsa sobre el arco blanco · Centro: perfecto · Vuelta {ropeTurn+1}/{RopeTurns} · {Mathf.CeilToInt(Mathf.Max(0,RopeDuration-trialTime))} s");
         if(isPractice && GUI.Button(new Rect(12,12,122,31),"Volver al menú")) screen=Screen.Title;
     }
 

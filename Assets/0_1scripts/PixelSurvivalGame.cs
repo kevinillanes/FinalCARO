@@ -103,6 +103,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
 
     private void OnDestroy()
     {
+        foreach(var face in dialFaces) if(face!=null) Destroy(face);
         if (pixel != null) Destroy(pixel);
         foreach(var texture in cookieFaces) if(texture!=null) Destroy(texture);
         if (cueTone != null) Destroy(cueTone);
@@ -158,6 +159,8 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             stage25D.ShowSugarDoors(cookiePlayer,chosenDoor,doorReveal);
         if(screen==Screen.Round && (Trial)trialIndex==Trial.RedLight)
             stage25D.ShowTrackRival(shoveTarget>=0,bullyWindup,staggerUntil,trialTime,botRunnerAlive[0]);
+        if(screen==Screen.Round && ((Trial)trialIndex==Trial.RedLight || (Trial)trialIndex==Trial.Night || (Trial)trialIndex==Trial.Bridge))
+            stage25D.ShowCrowdShoves(lastShove,lastShoved,trialTime,nightHostile);
         stage25D.RevealContestants(humanCount);
     }
 
@@ -227,6 +230,9 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
 
     private float bullyLane, bullyWindup, bullyReady;
     private int shoveTarget;
+    private float[] shoveReady, lastShove, lastShoved;
+    private float bridgeShoveUntil;
+    private string bridgeShoveText;
     private float[] raceImpulse, staggerUntil;
     private readonly float[] raceLane={-2.3f,2.3f};
     private float TrackLane(int slot)=>slot<2?raceLane[slot]:((slot-2)%8-3.5f)*2.1f;
@@ -239,6 +245,17 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             raceImpulse[i]*=Mathf.Exp(-4.5f*dt);
             if(i<2)runner[i]=Mathf.Clamp(runner[i]+push,0,760);
             else botPosition[i-2].x=Mathf.Clamp(botPosition[i-2].x+push,0,760);
+        }
+        for(int slot=3;slot<raceImpulse.Length;slot++){
+            if(!RiderAlive(slot) || nerve[slot-2]<.55f || trialTime<shoveReady[slot] || TrackDepth(slot)>30.8f)continue;
+            shoveReady[slot]=trialTime+Random.Range(2.4f,4.8f);
+            int victim=-1;float nearest=2.3f;
+            for(int j=0;j<raceImpulse.Length;j++){
+                if(j==slot || !RiderAlive(j) || TrackDepth(j)>30.8f || staggerUntil[j]>trialTime)continue;
+                float d=Vector2.Distance(new Vector2(TrackLane(slot),TrackDepth(slot)),new Vector2(j==2?bullyLane:TrackLane(j),TrackDepth(j)));
+                if(d<nearest){nearest=d;victim=j;}
+            }
+            if(victim>=0){lastShove[slot]=lastShoved[victim]=trialTime;raceImpulse[victim]=-90;staggerUntil[victim]=trialTime+.48f;}
         }
         if(!botRunnerAlive[0] || botPosition[0].x>=760)return;
         Vector2 here=new Vector2(bullyLane,TrackDepth(2));
@@ -383,6 +400,32 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
             if (trialTime>=65f) { botRunnerAlive[i]=false; continue; }
             botsCrossing=true;
             if ((botClock[i]-=Time.deltaTime*(humansAcross?2.6f:1f))>0) continue;
+            if(step>0 && nerve[i]>.5f && trialTime>=shoveReady[i+2]){
+                shoveReady[i+2]=trialTime+4;
+                bool lane=botPosition[i].y>.5f;
+                for(int slot=0;slot<2+rivalBots;slot++){
+                    if(slot==i+2 || !RiderAlive(slot) || trialTime<shoveReady[slot]) continue;
+                    int other=slot<2?bridgeStep[slot]:botStep[slot-2];
+                    bool side=slot<2?bridgeRight[slot]:botPosition[slot-2].y>.5f;
+                    if(other!=step || lane!=side)continue;
+                    // A shove sends the victim onto the next row before their own turn.
+                    bool forced=Random.value<.5f;
+                    if(slot<2)ChooseBridge(slot,forced);
+                    else{
+                        int bot=slot-2;
+                        knownGlass[step]=true;
+                        botPosition[bot]=new Vector2(step+1,forced?1:0);
+                        if(safeBridge[step,forced?1:0])botStep[bot]++;
+                        else{botRunnerAlive[bot]=false;bridgeFallAt[bot]=trialTime;}
+                        botClock[bot]=2f;
+                    }
+                    lastShove[i+2]=lastShoved[slot]=trialTime;
+                    shoveReady[slot]=trialTime+3;
+                    bridgeShoveText=slot<2?$"¡Han empujado a J{slot+1}!":"Un rival empujó a otro concursante";
+                    bridgeShoveUntil=trialTime+1.25f;
+                    break;
+                }
+            }
             bool right = knownGlass[step] && Random.value < .82f + .15f*craft[i]
                 ? safeBridge[step,1] : Random.value < .5f;
             bool safe = safeBridge[step,right ? 1 : 0];
@@ -430,6 +473,10 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         shotTarget = shotBotTarget = killedPlayer = -1;
         shotTimer = 0f;
         raceLane[0]=-2.3f;raceLane[1]=2.3f;
+        shoveReady=new float[rivalBots+2]; bridgeShoveUntil=0;
+        lastShove=new float[shoveReady.Length];lastShoved=new float[shoveReady.Length];
+        System.Array.Fill(lastShove,float.NegativeInfinity);System.Array.Fill(lastShoved,float.NegativeInfinity);
+        for(int i=0;i<shoveReady.Length;i++) shoveReady[i]=Random.Range(2f,5f);
         bullyLane=-2.8f; bullyReady=1.1f; shoveTarget=-1;
         raceImpulse=new float[rivalBots+2];staggerUntil=new float[rivalBots+2];
         jumpTimer = new float[2];
@@ -642,7 +689,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         string hint=(!playerAlive[0] || bridgeStep[0]>=8) && (!playerAlive[1] || bridgeStep[1]>=8) ? "Ya cruzaron. Los últimos rivales están saltando."
             : humanCount==1 ? "A / ← izquierda   ·   D / → derecha   ·   Tres errores te eliminan."
             : "J1 A/D   ·   J2 ←/→   ·   Elijan un cristal por fila. Tres errores eliminan.";
-        Label(new Rect(74,399,812,29),hint,smallStyle);
+        Label(new Rect(74,399,812,29),trialTime<bridgeShoveUntil?bridgeShoveText:hint,smallStyle);
         Label(new Rect(74,430,812,26),$"J1 · Paso {bridgeStep[0]}/8 · Errores {bridgeMistakes[0]}/3"+
             (humanCount==2?$"      J2 · Paso {bridgeStep[1]}/8 · Errores {bridgeMistakes[1]}/3":""),smallStyle);
     }

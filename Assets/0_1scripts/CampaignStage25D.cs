@@ -593,6 +593,20 @@ public sealed partial class CampaignStage25D : MonoBehaviour
             }
     }
 
+    internal void ShowCrowdShoves(float[] pushes,float[] hits,float now,bool[] nightAttackers)
+    {
+        for(int slot=0;slot<pushes.Length && slot<actors.Count;slot++){
+            bool hurt=hits[slot]>=pushes[slot];
+            float age=now-(hurt?hits[slot]:pushes[slot]);
+            var actor=actors[slot];
+            if(age>=.32f || !actor.activeSelf || !poses.TryGetValue(actor,out var pose))continue;
+            var image=actor.GetComponent<SpriteRenderer>();
+            bool hostile=slot>=2 && (lastTrial==Night?nightAttackers[slot-2]:lastTrial==RedLight?slot==2:!hurt);
+            image.sprite=characterArt.Frame(CastSkin.Green_Unarmed,hurt?CastMotion.Hurt:lastTrial==Night?CastMotion.Attack:CastMotion.Push,1,
+                Mathf.Clamp((int)(age*19),0,5),pose.Participant,pose.Human,hostile);
+        }
+    }
+
     private void BuildDoll()
     {
         var pivot = new GameObject("Doll Turning Pivot");

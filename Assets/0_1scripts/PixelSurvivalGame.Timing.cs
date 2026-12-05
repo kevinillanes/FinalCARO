@@ -25,12 +25,12 @@ public sealed partial class PixelSurvivalGame
         }
     }
 
-    private float TugWidth()=>Mathf.Lerp(.16f,.13f,Mathf.Clamp01(trialTime/TugDuration));
+    private float TugWidth()=>Mathf.Lerp(.13f,.095f,Mathf.Clamp01(trialTime/TugDuration));
 
     private void UpdateTug(Keyboard keys,float dt)
     {
         float previous=tugBeat;
-        tugBeat+=dt/Mathf.Lerp(1.55f,1.04f,Mathf.Clamp01(trialTime/TugDuration));
+        tugBeat+=dt/Mathf.Lerp(1.28f,.88f,Mathf.Clamp01(trialTime/TugDuration));
         if(previous<.47f && tugBeat>=.47f) Chime(1.5f);
         for(int p=0;p<humanCount;p++)
         {
@@ -83,13 +83,13 @@ public sealed partial class PixelSurvivalGame
 
     private void DrawTug()
     {
-        TimingCaption(new Rect(155,320,650,26),$"Pulsa en verde · Dorado da más fuerza · {Mathf.CeilToInt(Mathf.Max(0,TugDuration-trialTime))} s");
+        TimingCaption(new Rect(155,303,650,26),$"Arco blanco: tira · Centro: más fuerza · {Mathf.CeilToInt(Mathf.Max(0,TugDuration-trialTime))} s");
         for(int p=0;p<humanCount;p++)
         {
             float x=humanCount==1?480:320+p*320;
-            if(playerAlive[p]) DrawTimingDial(new Vector2(x,376),p,tugBeat,TugWidth());
+            if(playerAlive[p]) DrawTimingDial(DialCenter(p),p,tugBeat,TugWidth());
             string result=playerAlive[p]?$"{tugFeedback[p]} · Fallos {tugMisses[p]}/3":"FUERA";
-            TimingCaption(new Rect(x-160,411,320,27),$"J{p+1} · {(p==0?"ESPACIO / A":"ENTER / →")} · {result}");
+            TimingCaption(new Rect(x-160,423,320,27),$"J{p+1} · {(p==0?"ESPACIO / A":"ENTER / →")} · {result}");
         }
         Fill(new Rect(370,450,220,5),new Color(.20f,.25f,.31f));
         Fill(new Rect(370,450,tugProgress*2.2f,5),new Color(.27f,.71f,.52f));
