@@ -103,7 +103,9 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
 
     private void OnDestroy()
     {
-        foreach(var face in dialFaces) if(face!=null) Destroy(face);
+        ApplyPause(false);backgroundHost?.Dispose();CloseLan();
+        if(tugDial!=null)Destroy(tugDial);
+
         if (pixel != null) Destroy(pixel);
         foreach(var texture in cookieFaces) if(texture!=null) Destroy(texture);
         if (cueTone != null) Destroy(cueTone);
@@ -134,6 +136,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
 
     private void LateUpdate()
     {
+        if(lanMenu){PresentNetwork();return;}
         if (stage25D == null) return;
         float stageProgress = trialIndex == (int)Trial.Tug ? tugProgress : trialIndex == (int)Trial.RedLight ? runner[0] : trialIndex == (int)Trial.Bridge ? bridgeStep[0] : finalPosition[0].x;
         float stageProgress2 = trialIndex == (int)Trial.RedLight ? runner[1] : trialIndex == (int)Trial.Bridge ? bridgeStep[1] : finalPosition[1].x;
@@ -166,6 +169,10 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
 
     private void Update()
     {
+        TickBackgroundHost();
+        if(Keyboard.current?.escapeKey.wasPressedThisFrame==true)TogglePause();
+        if(paused && !lanMenu)return;
+        if(lanMenu){UpdateLan();return;}
         float dt = Time.deltaTime;
         bool outdoors=screen==Screen.Round && ((Trial)trialIndex==Trial.RedLight || (Trial)trialIndex==Trial.Rope || (Trial)trialIndex==Trial.Final && towers);
         if(outdoors && !arenaAir.isPlaying)arenaAir.Play();
@@ -358,6 +365,16 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
     private void MoveRunner(Keyboard k, int p, float dt)
     {
         if (!playerAlive[p] || playerWon[p] || (p==0?redStrikes1:redStrikes2)>=3 || staggerUntil[p]>trialTime) return;
+        if(Pressed(k,controls[p].Push) && trialTime>=playerStrikeReady[p]){
+            int target=-1;float reach=2.4f;
+            for(int b=0;b<rivalBots;b++){
+                if(!botRunnerAlive[b] || botPosition[b].x>=760)continue;
+                float d=Vector2.Distance(new Vector2(raceLane[p],TrackDepth(p)),new Vector2(b==0?bullyLane:TrackLane(b+2),TrackDepth(b+2)));
+                if(d<reach){target=b+2;reach=d;}
+            }
+            playerStrikeReady[p]=trialTime+.75f;lastShove[p]=trialTime;
+            if(target>=0){raceImpulse[target]=-105;staggerUntil[target]=trialTime+.6f;lastShoved[target]=trialTime;}
+        }
         Vector2 move=controls[p].Direction(k);
         if (move==Vector2.zero) { redHeld[p] = false; return; }
         if (lightsGreen) redHeld[p] = false;
@@ -379,8 +396,34 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         raceLane[p]=Mathf.Clamp(raceLane[p]+move.x*5.25f*dt,-7.8f,7.8f);
     }
 
+    private readonly float[] playerStrikeReady=new float[2];
+    private void ForceBridgeJump(int attacker,int slot,int step){
+        // A shove sends the victim onto the next row before their own turn.
+        bool forced=Random.value<.5f;
+        if(slot<2)ChooseBridge(slot,forced);
+        else{
+            int bot=slot-2;
+            knownGlass[step]=true;
+            botPosition[bot]=new Vector2(step+1,forced?1:0);
+            if(safeBridge[step,forced?1:0])botStep[bot]++;
+            else{botRunnerAlive[bot]=false;bridgeFallAt[bot]=trialTime;}
+            botClock[bot]=2f;
+        }
+        lastShove[attacker]=lastShoved[slot]=trialTime;
+    }
     private void UpdateBridge(Keyboard k)
     {
+        for(int p=0;p<humanCount;p++){
+            int step=bridgeStep[p];
+            if(!playerAlive[p] || step<=0 || step>=8 || trialTime<playerStrikeReady[p] || !Pressed(k,controls[p].Push))continue;
+            playerStrikeReady[p]=trialTime+.8f;lastShove[p]=trialTime;
+            for(int b=0;b<rivalBots;b++){
+                if(!botRunnerAlive[b] || botStep[b]!=step || (botPosition[b].y>.5f)!=bridgeRight[p])continue;
+                ForceBridgeJump(p,b+2,step);
+                bridgeShoveText=$"J{p+1} empujó a un rival";bridgeShoveUntil=trialTime+1.2f;
+                break;
+            }
+        }
         if (Pressed(k, Key.A) || (humanCount == 1 && Pressed(k, Key.LeftArrow))) ChooseBridge(0, false);
         if (Pressed(k, Key.D) || (humanCount == 1 && Pressed(k, Key.RightArrow))) ChooseBridge(0, true);
         if (humanCount == 2)
@@ -408,18 +451,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
                     int other=slot<2?bridgeStep[slot]:botStep[slot-2];
                     bool side=slot<2?bridgeRight[slot]:botPosition[slot-2].y>.5f;
                     if(other!=step || lane!=side)continue;
-                    // A shove sends the victim onto the next row before their own turn.
-                    bool forced=Random.value<.5f;
-                    if(slot<2)ChooseBridge(slot,forced);
-                    else{
-                        int bot=slot-2;
-                        knownGlass[step]=true;
-                        botPosition[bot]=new Vector2(step+1,forced?1:0);
-                        if(safeBridge[step,forced?1:0])botStep[bot]++;
-                        else{botRunnerAlive[bot]=false;bridgeFallAt[bot]=trialTime;}
-                        botClock[bot]=2f;
-                    }
-                    lastShove[i+2]=lastShoved[slot]=trialTime;
+                    ForceBridgeJump(i+2,slot,step);
                     shoveReady[slot]=trialTime+3;
                     bridgeShoveText=slot<2?$"¡Han empujado a J{slot+1}!":"Un rival empujó a otro concursante";
                     bridgeShoveUntil=trialTime+1.25f;
@@ -473,6 +505,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         shotTarget = shotBotTarget = killedPlayer = -1;
         shotTimer = 0f;
         raceLane[0]=-2.3f;raceLane[1]=2.3f;
+        System.Array.Clear(playerStrikeReady,0,2);
         shoveReady=new float[rivalBots+2]; bridgeShoveUntil=0;
         lastShove=new float[shoveReady.Length];lastShoved=new float[shoveReady.Length];
         System.Array.Fill(lastShove,float.NegativeInfinity);System.Array.Fill(lastShoved,float.NegativeInfinity);
@@ -482,6 +515,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         jumpTimer = new float[2];
 
         playerMoving = new bool[2];
+        System.Array.Fill(lastPullSweep,-1);
         tugProgress = 42f;
         bridgeRight[0] = false; bridgeRight[1] = true;
         bridgeStep = new int[2]; bridgeMistakes = new int[2];
@@ -590,7 +624,9 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         Color previousBackgroundColor = GUI.backgroundColor;
         GUI.matrix = Matrix4x4.TRS(origin, Quaternion.identity, Vector3.one * uiScale);
         GUI.backgroundColor = new Color(0.78f, 0.16f, 0.34f);
-        if (screen == Screen.Title) DrawTitle();
+        if(paused)DrawPauseMenu();
+        else if(lanMenu) DrawLan();
+        else if (screen == Screen.Title) DrawTitle();
         else if (screen == Screen.Kidnap) DrawKidnap();
         else if (screen == Screen.Welcome) DrawWelcome();
         else if (screen == Screen.Victory) DrawVictory();
@@ -619,10 +655,10 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         Fill(new Rect(28,36,381,465),new Color(.035f,.058f,.085f,.96f));
         Fill(new Rect(28,36,381,5),new Color(.98f,.67f,.27f));
         Label(new Rect(36,68,365,61),"LA ÚLTIMA RONDA",titleStyle);
-        Label(new Rect(43,129,352,45),$"{CampaignBots} rivales  ·  {TrialNames.Length} pruebas",bodyStyle);
+        Label(new Rect(43,129,352,45),$"{CampaignSize} participantes  ·  {TrialNames.Length} pruebas",bodyStyle);
         if (GUI.Button(new Rect(55,193,327,48),"CAMPAÑA INDIVIDUAL",buttonStyle)) StartGame(1);
         if (GUI.Button(new Rect(55,251,327,48),"COOPERATIVO LOCAL",buttonStyle)) StartGame(2);
-        Label(new Rect(46,302,347,37),"J1 rubio · WASD      J2 pelirrojo · FLECHAS",smallStyle);
+        if(GUI.Button(new Rect(55,309,327,38),"RED LOCAL · HASTA 4",buttonStyle))lanMenu=true;
         Fill(new Rect(55,353,327,1),new Color(.34f,.44f,.47f));
         Label(new Rect(53,361,329,28),"PRACTICAR",smallStyle);
         if (GUI.Button(new Rect(55,397,327,36),"Tira y afloja",buttonStyle))
@@ -674,7 +710,7 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
         Fill(new Rect(205,95,7,47),lightsGreen?new Color(.26f,.89f,.56f):new Color(1,.28f,.33f));
         string signal = !lightsGreen ? "ROJA · DETENTE" : lightClock > 2.55f ? "ATENCIÓN · VA A GIRAR" : "VERDE · AVANZA";
         Label(new Rect(205,94,550,46),signal,titleStyle);
-        Label(new Rect(100,416,760,34),humanCount==1 ? "W avanza · A/D esquivan al brazalete rojo · Detente en rojo. Tres faltas te eliminan." : "J1 WASD · J2 flechas · Esquiven al brazalete rojo. Deténganse al girar la muñeca.",smallStyle);
+        Label(new Rect(100,416,760,34),humanCount==1 ? "W avanza · A/D esquivan · G empuja · Detente en rojo." : "J1 WASD + G · J2 flechas + coma · Empujen de cerca. Deténganse en rojo.",smallStyle);
         if((playerWon[0] || !playerAlive[0]) && (playerWon[1] || !playerAlive[1]))
             Label(new Rect(135,355,690,42),"Ya estás a salvo. Los últimos participantes siguen en pista.",bodyStyle);
         else if(shoveTarget>=0) Label(new Rect(135,355,690,42),"¡Brazalete rojo! Prepárate para el empujón.",bodyStyle);
@@ -687,8 +723,8 @@ public sealed partial class PixelSurvivalGame : MonoBehaviour
     {
         Fill(new Rect(66,396,828,101),new Color(.03f,.05f,.10f,.93f));
         string hint=(!playerAlive[0] || bridgeStep[0]>=8) && (!playerAlive[1] || bridgeStep[1]>=8) ? "Ya cruzaron. Los últimos rivales están saltando."
-            : humanCount==1 ? "A / ← izquierda   ·   D / → derecha   ·   Tres errores te eliminan."
-            : "J1 A/D   ·   J2 ←/→   ·   Elijan un cristal por fila. Tres errores eliminan.";
+            : humanCount==1 ? "A / ← izquierda   ·   D / → derecha   ·   G empuja en tu panel. Tres errores eliminan."
+            : "J1 A/D   ·   J2 ←/→   ·   G / coma empujan en su panel.";
         Label(new Rect(74,399,812,29),trialTime<bridgeShoveUntil?bridgeShoveText:hint,smallStyle);
         Label(new Rect(74,430,812,26),$"J1 · Paso {bridgeStep[0]}/8 · Errores {bridgeMistakes[0]}/3"+
             (humanCount==2?$"      J2 · Paso {bridgeStep[1]}/8 · Errores {bridgeMistakes[1]}/3":""),smallStyle);

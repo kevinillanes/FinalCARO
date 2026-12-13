@@ -33,18 +33,26 @@ public sealed partial class PixelSurvivalGame
         carouselPhase = CarouselPhase.Briefing;
     }
 
+    private static readonly int[] CarouselSizes = { 1, 2, 4, 5 };
+
+    internal static int CarouselGroupSize(int round, int previous, int living)
+    {
+        int first = living < 20 ? 0 : 2;
+        int last = CarouselSizes.Length - 1;
+        while (last > first && CarouselSizes[last] > living) last--;
+        int previousIndex = round > 1 ? System.Array.IndexOf(CarouselSizes, previous) : -1;
+        if (first < last && previousIndex >= first && previousIndex <= last)
+        {
+            int pick = Random.Range(first, last);
+            return CarouselSizes[pick >= previousIndex ? pick + 1 : pick];
+        }
+        return CarouselSizes[Random.Range(first, last + 1)];
+    }
+
     private void StartCarouselSpin()
     {
         carouselRound++;
-        int living = LivingHumans + RemainingRivals();
-        // Scatter all four sizes before drawing the remaining rooms.
-        for (int d=0; d<capacity.Length; d++)
-            capacity[d]=Mathf.Min(living,d<4 ? d+1 : Random.Range(1,5));
-        for (int d=capacity.Length-1; d>0; d--)
-        {
-            int swap=Random.Range(0,d+1);
-            (capacity[d],capacity[swap])=(capacity[swap],capacity[d]);
-        }
+        System.Array.Fill(capacity,CarouselGroupSize(carouselRound,capacity[0],LivingHumans + RemainingRivals()));
         System.Array.Fill(carouselRoom,-1);
         System.Array.Fill(destination,-1);
         System.Array.Clear(roomCount,0,roomCount.Length);
@@ -313,7 +321,7 @@ public sealed partial class PixelSurvivalGame
         {
             Fill(new Rect(124,122,712,304),panel);
             Label(new Rect(144,135,672,48),"CUANDO PARE LA MÚSICA",titleStyle);
-            Label(new Rect(157,190,646,93),"Cada puerta sortea su propio cupo de 1 a 4. Un cartel 2/3 tiene una plaza libre. Entra antes del cierre: solo sobreviven los cuartos exactos. Una puerta llena rechaza tu entrada.",bodyStyle);
+            Label(new Rect(157,190,646,93),"Todas las puertas piden el mismo grupo. Con 20 o más vivos, será de 4 o 5. Con menos de 20, también puede ser de 1 o 2. Entra antes del cierre y completa el cupo exacto.",bodyStyle);
             Label(new Rect(146,285,668,68),humanCount==1?"J1 · WASD para moverte · ESPACIO para entrar o salir":"J1 · WASD + ESPACIO     J2 · Flechas + ENTER\nPueden elegir puertas distintas. Ambos deben quedar en grupos exactos.",smallStyle);
             Label(new Rect(144,363,672,44),"Pulsa ESPACIO o ENTER cuando estés listo",bodyStyle);
             return;
@@ -321,7 +329,7 @@ public sealed partial class PixelSurvivalGame
         if (carouselPhase==CarouselPhase.Doors) stage25D.DrawCarouselMarkers(roomCount,capacity,smallStyle,humanCount,carouselRoom);
         Fill(new Rect(20,8,920,45),panel);
         Label(new Rect(22,8,290,44),$"CARRUSEL · VUELTA {carouselRound}/{CarouselRounds}\n{LivingHumans+RemainingRivals()} participantes",smallStyle);
-        string call=carouselPhase==CarouselPhase.Doors ? (groupsSettled>0 ? "GRUPOS LISTOS · CIERRE" : $"BUSCA UNA PLAZA    {Mathf.CeilToInt(carouselClock)} s")
+        string call=carouselPhase==CarouselPhase.Doors ? (groupsSettled>0 ? "GRUPOS LISTOS · CIERRE" : $"GRUPOS DE {capacity[0]}    {Mathf.CeilToInt(carouselClock)} s")
             : carouselPhase==CarouselPhase.Count ? "GRUPO CORRECTO" : "EL CARRUSEL ESTÁ GIRANDO";
         Label(new Rect(316,8,615,44),call,titleStyle);
         if (carouselPhase!=CarouselPhase.Doors)

@@ -332,13 +332,13 @@ public sealed partial class CampaignStage25D : MonoBehaviour
             hinge.SetParent(vestibule,false);hinge.localPosition=new Vector3(x-1.2f,0,-.14f);
             sugarDoors[d]=hinge;
             Box("Hoja",new Vector3(1.2f,1.8f,0),new Vector3(2.4f,3.6f,.18f),d%2==0?blueMat:pinkMat,hinge);
-            var emblem=new GameObject("Figura en esmalte").AddComponent<LineRenderer>();
-            emblem.transform.SetParent(hinge,false);emblem.useWorldSpace=false;
-            emblem.sharedMaterial=goldMat;emblem.widthMultiplier=.065f;emblem.loop=true;emblem.positionCount=120;
-            for(int j=0;j<120;j++){
-                Vector2 p=PixelSurvivalGame.ShapePoint(d,j/120f)*.011f;
-                emblem.SetPosition(j,new Vector3(1.2f+p.x,2.22f-p.y,-.13f));
-            }
+            var number=new GameObject("Número "+(d+1)).AddComponent<TextMesh>();
+            number.transform.SetParent(hinge,false);
+            number.transform.localPosition=new Vector3(1.2f,2.2f,-.14f);
+            number.anchor=TextAnchor.MiddleCenter;
+            number.fontSize=64;
+            number.characterSize=.16f;
+            number.text=(d+1).ToString();
             Box("Umbral",new Vector3(x,.025f,-.75f),new Vector3(2.55f,.05f,1.25f),goldMat,vestibule);
         }
         vestibule.gameObject.SetActive(false);
@@ -367,12 +367,12 @@ public sealed partial class CampaignStage25D : MonoBehaviour
     {
         BuildSugarVestibule();
         BuildNarrativeRoom(Round);
-        for (int row=0; row<(rosterSlots+7)/8; row++)
+        for (int row=0; row<(rosterSlots+11)/12; row++)
         {
-            float z=-8f+row*2.38f;
+            float z=-8f+row*1.95f;
             Box("Mesa de azúcar", new Vector3(0,.65f,z), new Vector3(15,.35f,1.4f), woodMat);
-            for (int seat = 0; seat < 8; seat++)
-                Cylinder("Lata de galleta", new Vector3(-6.3f + seat*1.8f,.88f,z), .4f,.1f,goldMat);
+            for (int seat = 0; seat < 12; seat++)
+                Cylinder("Lata de galleta", new Vector3(-6.875f + seat*1.25f,.88f,z), .4f,.1f,goldMat);
         }
         for (int i = 0; i < rosterSlots; i++) actors.Add(Actor(false));
         actors.Add(Actor(true));
@@ -494,7 +494,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
             for (int i = 0; i < rosterSlots; i++)
             {
                 int seat = i < 2 ? i + 3 : i < 5 ? i - 2 : i;
-                Vector3 position = new Vector3(-6.3f + seat%8*1.8f,.05f,-7.15f + seat/8*2.38f);
+                Vector3 position = new Vector3(-6.875f + seat%12*1.25f,.05f,-7.15f + seat/12*1.95f);
                 PlaceActor(actors[i], position, false, false, 0, i < 2 ? i < humanCount && playerAlive[i] : IsAlive(botAlive,i-2));
             }
             PlaceActor(actors[rosterSlots], new Vector3(-8.2f,.05f,0), true, false, 0);
@@ -556,7 +556,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
         else if ((trial == Final || trial == Rope) && (IsTrialSet(screen) || screen==Ending)) return;
         else if (screen == Vote || screen == Welcome)
         {
-            for(int i=0;i<actors.Count;i++) PlaceActor(actors[i],new Vector3(-6f+(i%8)*1.7f,.05f,-6f+(i/8)*1.9f),false,false,0,i<2?i<humanCount && playerAlive[i]:IsAlive(botAlive,i-2));
+            for(int i=0;i<actors.Count;i++) PlaceActor(actors[i],new Vector3(-6.5f+(i%11)*1.3f,.05f,-6f+(i/11)*1.55f),false,false,0,i<2?i<humanCount && playerAlive[i]:IsAlive(botAlive,i-2));
         }
         else if (screen != Round)
         {

@@ -144,7 +144,7 @@ public sealed partial class CampaignStage25D
             int place=slots[i].place;
             float x=(place%2==0?-1f:1f)*(place/2+.5f)*Mathf.Min(1.6f,(swingSpan-1.2f)/Mathf.Ceil(ropeParticipants*.5f));
             var feet=new Vector3(x,.94f+slots[i].height,0);
-            PlaceActor(actors[i],feet,false,false,0,i<2?i<humans && players[i]:bots[i-2],showDead:Time.time-outAt[i]<.7f,jump:slots[i].jumped?Mathf.InverseLerp(slots[i].jumpAt,1,phase):-1);
+            PlaceActor(actors[i],feet,false,false,0,i<2?i<humans && players[i]:bots[i-2],showDead:Time.time-outAt[i]<.7f,jump:slots[i].jumped?Mathf.Clamp01(slots[i].jumpAge/PixelSurvivalGame.JumpDuration):-1);
             if(i<humans) actors[i].GetComponent<SpriteRenderer>().color=Color.white;
         }
     }

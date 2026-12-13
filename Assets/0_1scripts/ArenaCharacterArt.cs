@@ -71,7 +71,7 @@ internal sealed class ArenaCharacterArt
     private Sprite CostumeFrame(CastSkin skin,CastMotion motion,int view,int frame,int participant,int human)
     {
         int hair = participant > 0 && (skin == CastSkin.Green_Unarmed || skin == CastSkin.Green_Flashlight)
-            ? human==1 ? 2 : human==2 ? 3 : NpcHairIndex(participant) : 0;
+            ? human>0 && human%2==1 ? 2 : human>0 ? 3 : NpcHairIndex(participant) : 0;
         if(motion>=CastMotion.Run && skin==CastSkin.Green_Unarmed)
             return ActionFrame(motion,view,Mathf.Clamp(frame,0,5),hair);
         if(!strips.TryGetValue((skin,hair),out var rows))
@@ -342,7 +342,7 @@ internal sealed class ArenaCharacterArt
     public Sprite NumberBadge(int number,int human)
     {
         const int w = 15, h = 9, columns = 10;
-        int tile=human>0?99+human:number;
+        int tile=human>0?100+human:number;
         if (badges.TryGetValue(tile,out var badge)) return badge;
         if (badgeAtlas == null)
         {
@@ -352,19 +352,19 @@ internal sealed class ArenaCharacterArt
                 name="Dorsales", filterMode=FilterMode.Point, wrapMode=TextureWrapMode.Clamp
             };
             var ink = new Color32[badgeAtlas.width*badgeAtlas.height];
-            for (int n=0; n<102; n++)
+            for (int n=0; n<105; n++)
             for (int y=0; y<h; y++)
             for (int x=0; x<w; x++)
             {
                 if ((x==0 || x==w-1) && (y==0 || y==h-1)) continue;
                 Color32 color = new Color32(19,43,43,248);
-                if(n>=100 && (y==0 || y==h-1 || x==0 || x==w-1))
-                    color=n==100?new Color32(250,203,83,255):new Color32(249,109,65,255);
-                int display=n>=100?n-99:n;
+                if(n>100 && (y==0 || y==h-1 || x==0 || x==w-1))
+                    color=n==101?new Color32(250,203,83,255):new Color32(249,109,65,255);
+                int display=n>100?n-100:n;
                 int col=x-2, row=y-2;
                 if (col>=0 && col<11 && col%4<3 && row>=0 && row<5)
                 {
-                    int digit = col<3 ? 0 : col<7 ? display/10 : display%10;
+                    int digit = col<3 ? display/100 : col<7 ? display/10%10 : display%10;
                     if ((digits[digit] & (1 << (14-row*3-col%4))) != 0) color = new Color32(255,247,219,255);
                 }
                 ink[(n/columns*h+h-1-y)*badgeAtlas.width+n%columns*w+x]=color;
