@@ -473,8 +473,11 @@ public sealed partial class CampaignStage25D : MonoBehaviour
     private void BuildDormitory()
     {
         sceneCamera.backgroundColor = new Color(.08f,.10f,.18f);
-        Box("Dormitorio",new Vector3(0,-.3f,1),new Vector3(21,.6f,20),floorMat);
-        PaintWall("Mural",new Vector3(0,2.7f,10.02f),new Vector2(20,4.65f));
+        // The tilted character sprite extends behind its feet in the isometric view.
+        const float muralZ=ArenaView.DormRearLimit+2f;
+        const float floorFront=-9f, floorBack=muralZ+.65f;
+        Box("Dormitorio",new Vector3(0,-.3f,(floorFront+floorBack)*.5f),new Vector3(21,.6f,floorBack-floorFront),floorMat);
+        PaintWall("Mural",new Vector3(0,2.7f,muralZ),new Vector2(20,4.65f));
         for (int side=-1;side<=1;side+=2)
             for (int row=0;row<4;row++)
             {
@@ -484,7 +487,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
                 for (int corner=0;corner<4;corner++)
                     Box("Poste",new Vector3(x+(corner%2-.5f)*1.8f,1.3f,z+(corner/2-.5f)*3.5f),new Vector3(.11f,2.6f,.11f),whiteMat);
             }
-        BuildWardDetails();
+        BuildWardDetails(muralZ);
         for(int i=0;i<rosterSlots;i++) actors.Add(Actor(false));
     }
 

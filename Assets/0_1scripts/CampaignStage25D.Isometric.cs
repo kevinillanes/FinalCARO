@@ -169,9 +169,9 @@ public sealed partial class CampaignStage25D
         Box("Zócalo",new Vector3(center.x,center.y-size.y*.30f,z),new Vector3(size.x,.19f,.1f),blueMat,parent);
     }
 
-    private void BuildWardDetails()
+    private void BuildWardDetails(float muralZ)
     {
-        Box("Testero",new Vector3(0,2.5f,10.4f),new Vector3(21,5,.45f),wallMat);
+        Box("Testero",new Vector3(0,2.5f,muralZ+.38f),new Vector3(21,5,.45f),wallMat);
         for(int row=0;row<4;row++)
         {
             float z=-5+4*row;

@@ -3,6 +3,8 @@ using UnityEngine;
 internal static class ArenaView
 {
     public const float Yaw = 45f;
+    // Leave the rear aisle at z=9.3 reachable behind both rows of beds.
+    public const float DormRearLimit = 9.5f;
     public static readonly Quaternion Rotation = Quaternion.Euler(35.26439f,Yaw,0);
     public static readonly Vector2 Right = new Vector2(.70710678f,-.70710678f);
     public static readonly Vector2 Forward = new Vector2(.70710678f,.70710678f);
@@ -51,7 +53,7 @@ internal static class ArenaView
     {
         // Same bed centres and dimensions as the scenery, expanded by a foot radius.
         to.x=Mathf.Clamp(to.x,-10.1f,10.1f);
-        to.y=Mathf.Clamp(to.y,-8.6f,10.45f);
+        to.y=Mathf.Clamp(to.y,-8.6f,DormRearLimit);
         for(int side=-1;side<=1;side+=2)
         for(int row=0;row<4;row++)
         {
