@@ -22,6 +22,55 @@ internal sealed class ArenaCharacterArt
     private readonly Dictionary<int,Sprite> badges = new Dictionary<int,Sprite>();
     private readonly Texture2D shadowTexture;
     public Sprite Shadow { get; }
+    private readonly Sprite[] pools=new Sprite[4];
+    private readonly Sprite[] spray=new Sprite[9];
+    public Sprite Splash(int frame)
+    {
+        if(spray[frame]!=null)return spray[frame];
+        const int size=40;
+        float t=frame/8f;
+        var pixels=new Color32[size*size];
+        for(int i=0;i<12;i++){
+            float vx=(i%2==0?1:-1)*(6+i*1.1f);
+            float vy=9+(i*7)%20;
+            int x=20+Mathf.RoundToInt(vx*t);
+            int y=Mathf.RoundToInt(17+vy*t-40*t*t);
+            if(y<1)continue;
+            int at=y*size+x;
+            pixels[at]=new Color32(159,12,31,255);
+            if(frame<5 && i%3!=0)pixels[at+size]=new Color32(226,42,48,255);
+        }
+        var tex=new Texture2D(size,size,TextureFormat.RGBA32,false){filterMode=FilterMode.Point};
+        tex.SetPixels32(pixels);tex.Apply(false,true);
+        return spray[frame]=Sprite.Create(tex,new Rect(0,0,size,size),new Vector2(.5f,0),12,0,SpriteMeshType.FullRect);
+    }
+    public Sprite Pool(int id)
+    {
+        int variant=id%pools.Length;
+        if(pools[variant]!=null)return pools[variant];
+        const int size=48;
+        var pixels=new Color32[size*size];
+        var random=new System.Random(721+variant);
+        for(int y=0;y<size;y++)
+        for(int x=0;x<size;x++){
+            float u=x-23.5f,v=y-23.5f,a=Mathf.Atan2(v,u);
+            float radius=15+2*Mathf.Sin(3*a+variant)+1.4f*Mathf.Cos(5*a-variant)+Mathf.Sin(9*a);
+            float edge=radius-Mathf.Sqrt(u*u+v*v);
+            if(edge>0)pixels[y*size+x]=edge<1.3f?new Color32(84,10,24,235):
+                edge<3 && v>3 && u<4?new Color32(221,52,55,245):
+                edge>6?new Color32(116,8,26,248):new Color32(166,17,34,246);
+        }
+        for(int i=0;i<17;i++){
+            float a=(float)random.NextDouble()*6.283f;
+            int r=random.Next(17,23);
+            int at=24+(int)(r*Mathf.Cos(a))+size*(24+(int)(r*Mathf.Sin(a)));
+            pixels[at]=new Color32(142,12,28,245);
+            if(i%3==0)pixels[at+1]=pixels[at+size]=pixels[at];
+        }
+        var tex=new Texture2D(size,size,TextureFormat.RGBA32,false){filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp};
+        tex.SetPixels32(pixels);tex.Apply(false,true);
+        return pools[variant]=Sprite.Create(tex,new Rect(0,0,size,size),Vector2.one*.5f,16,0,SpriteMeshType.FullRect);
+    }
 
     public ArenaCharacterArt()
     {
@@ -380,6 +429,8 @@ internal sealed class ArenaCharacterArt
 
     public void Dispose()
     {
+        foreach(var pool in pools)if(pool!=null){Object.Destroy(pool.texture);Object.Destroy(pool);}
+        foreach(var drop in spray)if(drop!=null){Object.Destroy(drop.texture);Object.Destroy(drop);}
         foreach(var sprite in enemyFrames.Values) Object.Destroy(sprite);
         foreach(var texture in enemyAtlases.Values) Object.Destroy(texture);
         foreach(var rows in strips.Values)
@@ -410,7 +461,7 @@ internal sealed class ArenaCharacterPose
     public ArenaCharacterPose(CastSkin skin=CastSkin.Green_Unarmed,int participant=0,int human=0){Skin=skin; Participant=participant; Human=human;}
 
     public void Draw(Transform actor,Vector3 feet,float floor,bool alive,bool moving,float yaw,
-        ArenaCharacterArt art,float jump=-1,bool hostile=false)
+        ArenaCharacterArt art,float jump=-1,bool hostile=false,bool track=false)
     {
         if(image==null)
         {
@@ -469,5 +520,48 @@ internal sealed class ArenaCharacterPose
         float flight=Mathf.Clamp01(feet.y-floor);
         shadow.SetPositionAndRotation(new Vector3(feet.x,floor+.014f,feet.z),Quaternion.Euler(90,ArenaView.Yaw,0));
         shadow.localScale=new Vector3(1.1f,.68f,1f)*(1-.25f*flight);
+        if(track && !alive)DrawTrackFall(actor,feet,art);
+        else if(pool!=null){
+            pool.gameObject.SetActive(false);
+            if(splash!=null)splash.enabled=false;
+            shadow.gameObject.SetActive(true);
+        }
+    }
+
+    private Transform pool;
+    private SpriteRenderer splash;
+    public bool FallenOnTrack=>pool!=null && pool.gameObject.activeSelf;
+    private void DrawTrackFall(Transform actor,Vector3 feet,ArenaCharacterArt art)
+    {
+        float age=Time.time-deathStarted;
+        if(pool==null){
+            var stain=new GameObject("Charco",typeof(SpriteRenderer));
+            pool=stain.transform;
+            pool.SetParent(actor,false);
+            var renderer=stain.GetComponent<SpriteRenderer>();
+            renderer.sprite=art.Pool(Participant);
+            renderer.sortingOrder=-2;
+        }
+        pool.gameObject.SetActive(true);
+        int frame=Mathf.FloorToInt(age*22);
+        if(frame>=0 && frame<9){
+            if(splash==null){
+                splash=new GameObject("Salpicadura").AddComponent<SpriteRenderer>();
+                splash.transform.SetParent(actor,false);
+                splash.sortingOrder=1;
+                splash.flipX=Participant%2==0;
+            }
+            splash.enabled=true;
+            splash.sprite=art.Splash(frame);
+        }else if(splash!=null)splash.enabled=false;
+        // Move toward the camera along its sight line so the floor cannot clip the fallen sprite.
+        float fall=Mathf.SmoothStep(0,1,age/.52f);
+        actor.position=feet-ArenaView.Rotation*Vector3.forward*(1.25f*fall);
+        image.color=Color.Lerp(Color.white,new Color(1,.28f,.29f),Mathf.Clamp01(1-age/.16f));
+        shadow.gameObject.SetActive(false);
+        pool.SetPositionAndRotation(feet+Vector3.up*.012f,Quaternion.Euler(90,ArenaView.Yaw+(Participant%7-3)*9,0));
+        float spread=Mathf.Clamp01((age-.13f)/1.15f);
+        float scale=.08f+.98f*(1-Mathf.Pow(1-spread,3));
+        pool.localScale=new Vector3(1.18f,.84f,1)*scale;
     }
 }

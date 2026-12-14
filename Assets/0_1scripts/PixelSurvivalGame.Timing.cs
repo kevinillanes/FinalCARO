@@ -1,28 +1,69 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+internal sealed class TugTiming
+{
+    internal const float InitialTarget=315f, Tolerance=23.4f;
+    internal float Target {get;private set;}
+    internal float Angle {get;private set;}
+    private float lastTime, previousTarget, changedAt;
+    private int credited, hits;
+    private const float BaseSpeed=360f/2.2f*1.30f;
+    internal float Speed=>BaseSpeed*(1f+System.Math.Min(.30f,.025f*hits));
+
+    internal void Reset()
+    {
+        Target=InitialTarget;
+        Angle=180f;
+        lastTime=0;
+        credited=hits=0;
+        changedAt=float.NegativeInfinity;
+    }
+
+    internal void Advance(float elapsed)
+    {
+        Angle=(Angle+System.Math.Max(0,elapsed-lastTime)*Speed)%360f;
+        lastTime=elapsed;
+    }
+
+    // Include the angle visible on the last rendered frame, with bounded LAN delay.
+    private bool OnArc(float center,float delay)
+    {
+        float delta=(Angle-center+540f)%360f-180f;
+        return delta>=-Tolerance && delta<=Tolerance+Speed*System.Math.Min(delay,.1f);
+    }
+
+    internal bool Pull(int player,float delay)
+    {
+        int bit=1<<player;
+        if(OnArc(Target,delay)){
+            previousTarget=Target;
+            Target=(Target+Random.Range(140f,240f))%360f;
+            changedAt=lastTime;
+            credited=bit;
+            hits++;
+            return true;
+        }
+        // Teammates can share a beat, but each player scores only once on that arc.
+        if(lastTime-changedAt>.12f || (credited&bit)!=0 || !OnArc(previousTarget,delay))return false;
+        credited|=bit;
+        return true;
+    }
+}
+
 public sealed partial class PixelSurvivalGame
 {
-    private const int CampaignSize=100;
     private const float TugDuration=27f;
-    private const float TugSweep=2.2f;
-    private const float TugTarget=315f, TugTolerance=36f;
-    private readonly int[] lastPullSweep={-1,-1};
+    private readonly TugTiming tugTiming=new TugTiming();
     private Texture2D tugDial;
-    private GUIStyle tugKeyStyle;
-    private float TugAngle(float time)=>180+360*Mathf.PingPong(time/TugSweep,1);
 
     private void UpdateTug(Keyboard keys,float dt)
     {
+        tugTiming.Advance(trialTime);
         for(int p=0;p<humanCount;p++){
             if(!playerAlive[p])continue;
             bool pull=p==0?Pressed(keys,Key.Space)||Pressed(keys,Key.A):Pressed(keys,Key.Enter)||Pressed(keys,Key.RightArrow);
-            int sweep=Mathf.FloorToInt(trialTime/TugSweep);
-            if(!pull || lastPullSweep[p]==sweep)continue;
-            float currentError=Mathf.Abs(Mathf.DeltaAngle(TugAngle(trialTime),TugTarget));
-            float visibleError=Mathf.Abs(Mathf.DeltaAngle(TugAngle(Mathf.Max(0,trialTime-dt)),TugTarget));
-            if(Mathf.Min(currentError,visibleError)>TugTolerance)continue;
-            lastPullSweep[p]=sweep;
+            if(!pull || !tugTiming.Pull(p,dt))continue;
             stage25D.PlayTugPull(p,true,.85f);
             tugProgress+=9f/LivingHumans;
             Chime(1.18f);
@@ -44,8 +85,8 @@ public sealed partial class PixelSurvivalGame
         }
     }
 
-    private void DrawTug()=>DrawTugDial(trialTime,tugProgress,false);
-    private void DrawTugDial(float elapsed,float force,bool network)
+    private void DrawTug()=>DrawTugDial(tugTiming.Angle,tugTiming.Target,tugProgress,false);
+    private void DrawTugDial(float needle,float center,float force,bool network)
     {
         if(tugDial==null){
             const int size=144;
@@ -54,7 +95,7 @@ public sealed partial class PixelSurvivalGame
             for(int x=0;x<size;x++){
                 float dx=x-71.5f,dy=y-71.5f;
                 float angle=Mathf.Atan2(dx,dy)*Mathf.Rad2Deg;
-                bool target=Mathf.Abs(Mathf.DeltaAngle(angle,TugTarget))<=TugTolerance;
+                bool target=Mathf.Abs(Mathf.DeltaAngle(angle,TugTiming.InitialTarget))<=TugTiming.Tolerance;
                 float edge=Mathf.Abs(Mathf.Sqrt(dx*dx+dy*dy)-65)-(target?4.8f:1.3f);
                 Color color=edge>0?new Color(.1f,.1f,.12f):target?Color.white:Color.gray;
                 color.a=Mathf.Clamp01(1.6f-edge);
@@ -64,20 +105,17 @@ public sealed partial class PixelSurvivalGame
             tugDial.SetPixels32(ink);tugDial.Apply(false,true);
         }
         Vector3 pivot=new Vector3(480,369,0);
-        GUI.DrawTexture(new Rect(435,324,90,90),tugDial);
         var matrix=GUI.matrix;
-        GUI.matrix=matrix*Matrix4x4.TRS(pivot,Quaternion.Euler(0,0,TugAngle(elapsed)),Vector3.one)*Matrix4x4.Translate(-pivot);
+        GUI.matrix=matrix*Matrix4x4.TRS(pivot,Quaternion.Euler(0,0,center-TugTiming.InitialTarget),Vector3.one)*Matrix4x4.Translate(-pivot);
+        GUI.DrawTexture(new Rect(435,324,90,90),tugDial);
+        GUI.matrix=matrix*Matrix4x4.TRS(pivot,Quaternion.Euler(0,0,needle),Vector3.one)*Matrix4x4.Translate(-pivot);
         Fill(new Rect(478,325,4,29),new Color(1,.1f,.12f));
         GUI.matrix=matrix;
-        var cap=new Rect(450,360,60,18);
-        Fill(cap,Color.white);Fill(new Rect(451,361,58,16),new Color(.05f,.05f,.07f));
-        if(tugKeyStyle==null)tugKeyStyle=new GUIStyle(smallStyle){fontSize=11,fontStyle=FontStyle.Bold,padding=new RectOffset()};
-        GUI.Label(cap,network || humanCount==1?"ESPACIO":"J1 + J2",tugKeyStyle);
-        TimingCaption(new Rect(105,410,750,31),network || humanCount==1?"Tira en el arco blanco · ESPACIO o A":"Tiren en el arco blanco · J1: ESPACIO o A · J2: ENTER o →");
+        Fill(new Rect(476,365,8,8),Color.white);
         Fill(new Rect(370,450,220,5),new Color(.20f,.25f,.31f));
         Fill(new Rect(370,450,force*2.2f,5),new Color(.27f,.71f,.52f));
         Fill(new Rect(501,447,2,11),Color.white);
-        TimingCaption(new Rect(135,461,690,29),$"Fuerza {Mathf.RoundToInt(force)} % · Llega a 100 % o acaba con 60 %");
-        if(!network && isPractice && GUI.Button(new Rect(12,12,122,31),"Volver al menú")) screen=Screen.Title;
+        TimingCaption(new Rect(300,461,360,29),$"Fuerza {Mathf.RoundToInt(force)} %   ·   Meta 60 %");
+        if(!network && isPractice && GUI.Button(new Rect(14,64,150,31),"Volver al menú")) screen=Screen.Title;
     }
 }

@@ -34,10 +34,11 @@ public sealed partial class CampaignStage25D
         ShowWinners(game.TimeLeft,slot,1);
     }
     internal void DrawLanDoors(LanArena game,GUIStyle style){
-        if(lastTrial!=Carousel || game.Elapsed<4)return;
+        if(lastTrial!=Carousel || !game.DoorsOpen)return;
         for(int d=0;d<game.Doors.Length;d++){
             var p=PixelSurvivalGame.CarouselDoors[d];var tip=CarouselLabel(new Vector3(p.x,3.3f,p.y));
-            RoleTag(tip,$"{d+1} · {game.Occupants(d)}/{game.Doors[d]}",PlayerGold,76,style);
+            if(game.Doors[d]==0)RoleTag(tip,$"{d+1} · X",EnemyCoral,76,style);
+            else RoleTag(tip,$"{d+1} · {game.Occupants(d)}/{game.Doors[d]}",PlayerGold,76,style);
         }
     }
 
@@ -58,14 +59,27 @@ public sealed partial class CampaignStage25D
         Vector3 focus=Vector3.zero;
         for(int i=0;i<LanArena.Count;i++){
             if(game.Life[i]==0){
+                if(trial==Cookie)CookiePlace(i,false);
                 if(trial==RedLight && previouslyAlive[i] && game.Effect[i]==3){
                     impact=new Vector3(game.Pos[i].x,.9f,game.Pos[i].y);shotUntil=Time.time+.36f;
                 }
-                previouslyAlive[i]=false;actors[i].SetActive(false);continue;
+                previouslyAlive[i]=false;
+                if(trial==RedLight){
+                    var fallen=actors[i];
+                    fallen.SetActive(true);
+                    if(!poses.TryGetValue(fallen,out var deadPose)){
+                        deadPose=new ArenaCharacterPose(CastSkin.Green_Unarmed,i+1,game.Human(i)?i+1:0);
+                        poses.Add(fallen,deadPose);
+                    }
+                    var location=new Vector3(game.Pos[i].x,.05f,game.Pos[i].y);
+                    deadPose.Draw(fallen.transform,location,location.y,false,false,0,characterArt,track:true);
+                }else actors[i].SetActive(false);
+                continue;
             }
             previouslyAlive[i]=true;
             Vector2 p=game.DisplayPosition(i);
             var feet=new Vector3(p.x,.05f,p.y);
+            if(trial==Cookie)feet=CookiePlace(i,true);
             if(trial==Bridge){
                 feet=new Vector3(p.x+(i%5-2)*.14f,2.57f,-8.05f+2.05f*p.y);
                 if(jumpEnd[i]!=feet){
@@ -86,20 +100,18 @@ public sealed partial class CampaignStage25D
                 poses[actor]=new ArenaCharacterPose(CastSkin.Green_Unarmed,i+1,game.Human(i)?i+1:0);
             }
             var pose=poses[actor];
-            bool danger=game.Hostile[i];
+            bool danger=game.Hostile[i] && (trial==RedLight || trial==Night || trial==Final);
             pose.Draw(actor.transform,feet,feet.y,true,true,0,characterArt,-1,danger);
             actor.SetActive(game.Life[i]>0 && (trial!=Carousel || game.Progress[i]==0));
             if(!actor.activeSelf)continue;
             var image=actor.GetComponent<SpriteRenderer>();
             if(trial==Final){
-                int bits=game.Progress[i],motion=bits&~3,item=bits&3;
+                int bits=game.Progress[i],motion=bits&31,item=bits>>5;
                 if(motion>0){
                     var animation=motion==4?CastMotion.Hurt:motion==8?CastMotion.Push:motion==12?CastMotion.Attack:motion==16?CastMotion.Interact:CastMotion.Run;
                     image.sprite=characterArt.Frame(CastSkin.Green_Unarmed,animation,1,(int)(Time.time*18)%6,i+1,pose.Human,!game.Human(i));
                 }
-                Transform gear=actor.transform.Find("Equipo");
-                if(item>0 && gear==null)gear=Box("Equipo",new Vector3(.64f,.85f,-.1f),item==1?new Vector3(.14f,.74f,.13f):new Vector3(.52f,.60f,.12f),item==1?goldMat:blueMat,actor.transform).transform;
-                if(gear!=null){gear.gameObject.SetActive(item>0);gear.localRotation=Quaternion.Euler(0,0,motion==12?65:15);}
+                ShowEquipment(actor,item,motion==12?85:16);
             }
             if(trial==Tug)image.sprite=characterArt.Frame(CastSkin.Green_Unarmed,CastMotion.Pull,1,(int)(game.Elapsed*8+i)%6,i+1,pose.Human,danger);
             if(trial!=Final && game.Effect[i]!=0)image.sprite=characterArt.Frame(CastSkin.Green_Unarmed,game.Effect[i]==2?CastMotion.Hurt:trial==Night?CastMotion.Attack:CastMotion.Push,1,(int)(Time.time*14)%6,i+1,game.Human(i)?i+1:0,danger);
@@ -119,14 +131,19 @@ public sealed partial class CampaignStage25D
             SetMaterial(bridgeLeft[i],game.Glass[i]==1?greenMat:redMat);
             SetMaterial(bridgeRight[i],game.Glass[i]==2?greenMat:redMat);
         }
-        if(trial==Cookie)for(int i=LanArena.Count;i<actors.Count;i++)PlaceActor(actors[i],new Vector3((i-LanArena.Count)*14-7,0,2),true,false,0);
+        if(trial==Cookie){
+            PlaceActor(actors[LanArena.Count],-cookieGuard,true,false,0);
+            PlaceActor(actors[LanArena.Count+1],cookieGuard,true,false,0);
+            FrameCookieRoom(game.Story==LanArena.Beat.Brief);
+            return;
+        }
         if(trial==Carousel){
-            bool open=game.Elapsed>=4;
-            carouselPlatform.localRotation=Quaternion.Euler(0,Mathf.Min(4,game.Elapsed)*75f,0);
+            bool open=game.DoorsOpen;
+            carouselPlatform.localRotation=Quaternion.Euler(0,game.Meter,0);
             for(int d=0;d<carouselShutters.Length;d++){
-                var shutter=carouselShutters[d];var scale=shutter.localScale;scale.y=open?.10f:2.4f;shutter.localScale=scale;
+                var shutter=carouselShutters[d];var scale=shutter.localScale;scale.y=open && game.Doors[d]>0?.10f:2.4f;shutter.localScale=scale;
                 shutter.localPosition=new Vector3(0,2.45f-scale.y*.5f,.48f);
-                doorLamps[d].sharedMaterial=open && game.Occupants(d)==game.Doors[d]?greenMat:goldMat;
+                doorLamps[d].sharedMaterial=!open?whiteMat:game.Doors[d]==0?redMat:game.Occupants(d)==game.Doors[d]?greenMat:goldMat;
             }
         }
         if(trial==Tug){
@@ -141,15 +158,14 @@ public sealed partial class CampaignStage25D
                 swingRope.SetPosition(n,new Vector3(Mathf.Lerp(-swingSpan,swingSpan,u),2.64f-1.65f*Mathf.Cos(angle)*bow,1.65f*Mathf.Sin(angle)*bow));
             }
         }
-        if(trial==Final)for(int n=0;n<3;n++){
-            Vector2 c=Towers?PixelSurvivalGame.TowerCenter(n,game.Elapsed):new Vector2((n-1)*4,-1.4f);
-            if(Towers)roofs[n].position=new Vector3(c.x,0,c.y);
-            prizes[n].position=new Vector3(c.x,(Towers?PixelSurvivalGame.RoofHeight(n):0)+.13f,c.y);
-            prizes[n].gameObject.SetActive((game.Supplies&(1<<n))!=0);
-        }
+        if(trial==Final)ShowSupplies(game.Elapsed,null,game.Supplies);
         if(trial==RedLight && game.Elapsed<3 && follow>=0){
             float progress=Mathf.InverseLerp(-12,31,game.Pos[follow].y)*760f;
             FrameArena(Round,RedLight,game.Elapsed,1,progress,progress,Vector2.zero,Vector2.zero);return;
+        }
+        if(trial==Carousel){
+            FrameArena(Round,Carousel,game.Elapsed,1,0,0,Vector2.zero,Vector2.zero);
+            return;
         }
         AimCamera(focus+Vector3.up,true,Mathf.Max(6.8f,10/sceneCamera.aspect));
     }

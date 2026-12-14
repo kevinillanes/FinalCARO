@@ -13,6 +13,6 @@ public sealed class JumpRopeGame : MonoBehaviour
     private static void OpenPractice(Scene scene, LoadSceneMode mode)
     {
         SceneManager.sceneLoaded -= OpenPractice;
-        FindFirstObjectByType<PixelSurvivalGame>().OpenRopePractice();
+        FindAnyObjectByType<PixelSurvivalGame>().OpenRopePractice();
     }
 }

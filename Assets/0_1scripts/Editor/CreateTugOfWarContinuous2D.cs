@@ -25,7 +25,7 @@ public static class CreateTugOfWarContinuous2D
             "Borde de plataforma"
         };
         var toRemove = new List<GameObject>();
-        foreach (GameObject candidate in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
+        foreach (GameObject candidate in Object.FindObjectsByType<GameObject>())
             if (removeNames.Contains(candidate.name)) toRemove.Add(candidate);
         foreach (GameObject oldPlatformPart in toRemove)
             Object.DestroyImmediate(oldPlatformPart);

@@ -10,7 +10,9 @@ using UnityEngine;
 internal sealed partial class LanArena : IDisposable
 {
     internal const int Port=38428, Count=100;
-    private const int Protocol=0x3441524c;
+    // This revision uses the expanded final-item encoding and new carousel timings.
+    private const int Protocol=0x3841524c;
+    private const int SnapshotBytes=764+2*sizeof(float);
     internal readonly Vector2[] Pos=new Vector2[Count];
     internal readonly byte[] Life=new byte[Count], Effect=new byte[Count];
     internal readonly bool[] Hostile=new bool[Count];
@@ -33,10 +35,10 @@ internal sealed partial class LanArena : IDisposable
             return Vector2.Lerp(fromSnapshot[i],p,(Time.realtimeSinceStartup-lastSnapshot)/snapshotGap);
         if(Local!=i)return p;
         float ahead=Mathf.Clamp(Time.realtimeSinceStartup-lastSnapshot+.013f,0,.06f);
-        if(Round==1 && Green && p.y<31)return new Vector2(Mathf.Clamp(p.x+lastSentMove.x*ahead*5.5f,-8,8),Mathf.Clamp(p.y+lastSentMove.y*ahead*5.5f,-20,31));
-        var next=p+ArenaView.GroundInput(lastSentMove)*ahead*(Round==3?5.5f:4.6f);
+        if(Round==1 && (Green || p.y>31))return new Vector2(Mathf.Clamp(p.x+lastSentMove.x*ahead*5.5f,-8,8),Mathf.Clamp(p.y+lastSentMove.y*ahead*5.5f,-20,43.45f));
+        var next=p+ArenaView.GroundInput(lastSentMove)*ahead*(Round==3?CarouselPlayerSpeed:4.6f);
         if(Round==4)return ArenaView.MoveBetweenBunks(p,next);
-        if(Round==3 && Elapsed>=4 && Progress[i]==0)return new Vector2(Mathf.Clamp(next.x,-9.5f,9.5f),Mathf.Clamp(next.y,-7,7));
+        if(DoorsOpen && Progress[i]==0)return PixelSurvivalGame.CarouselBounds(next);
         return p;
     }
     private readonly Vector2[] fromSnapshot=new Vector2[Count];private float snapshotGap=.025f;
@@ -121,10 +123,12 @@ internal sealed partial class LanArena : IDisposable
     }
     internal void Start(){
         if(!Hosting || Round!=0)return;
-        for(int i=0;i<Count;i++)Life[i]=3;
+        for(int i=0;i<Count;i++)Life[i]=PixelSurvivalGame.RedStrikeLimit;
         Towers=UnityEngine.Random.value<.5f;Begin(1);
     }
+    private FinishArea arrival;
     private void Begin(int round){
+        if (round==1) arrival = new FinishArea();
         if(round==End){Stage=0;if(Round==8)for(int i=0;i<Count;i++)if(Life[i]>0){if(Stage!=0){Stage=0;break;}Stage=(byte)(i+1);}TimeLeft=0;}
         Round=round;StartStory(round);
         if(round==End)return;
@@ -132,7 +136,7 @@ internal sealed partial class LanArena : IDisposable
         Array.Clear(Glass,0,8);Array.Clear(pending,0,4);
         for(int k=0;k<8;k++)right[k]=UnityEngine.Random.value<.5f;
         for(int i=0;i<Count;i++){
-            if(Life[i]>0)Life[i]=3;
+            if(Life[i]>0)Life[i]=round==1?PixelSurvivalGame.RedStrikeLimit:(byte)3;
             Pos[i]=round==1?new Vector2((i%11-5)*1.35f,-12-i/11*.7f):
                 round==4?new Vector2((i%11-5)*1.3f,-6+i/11*1.55f):new Vector2(i%2==0?-1:1,0);
             movedRed[i]=false;ready[i]=effectEnd[i]=0;Effect[i]=0;
@@ -189,13 +193,15 @@ internal sealed partial class LanArena : IDisposable
                 }
                 pointer[p]=new Vector2(r.ReadInt16(),r.ReadInt16());drawing[p]=r.ReadBoolean() && same;
                 running[p]=r.ReadBoolean();byte pick=r.ReadByte();if(same && pick>0 && pick<=6)choices[p]=pick;
-            }else if(!Hosting && kind==2 && from.Equals(server) && id==token && serial>received[0] && data.Length==764){
+            }else if(!Hosting && kind==2 && from.Equals(server) && id==token && serial>received[0] && data.Length==SnapshotBytes){
                 int oldRound=Round;var oldBeat=Story;
                 float gap=now-lastSnapshot;
                 for(int j=0;j<Count;j++)fromSnapshot[j]=DisplayPosition(j);
                 received[0]=serial;lastSnapshot=now;
                 snapshotGap=Mathf.Clamp(gap,.012f,.05f);
+                remoteNeedle=r.ReadSingle();remoteTarget=r.ReadSingle();
                 Local=r.ReadByte();Seats=r.ReadByte();Round=r.ReadByte();TimeLeft=r.ReadSingle();Green=r.ReadBoolean();Story=(Beat)r.ReadByte();StoryTime=r.ReadSingle();VotesYes=r.ReadByte();VotesNo=r.ReadByte();Voted=r.ReadByte();Route=r.ReadByte();Trusted=r.ReadBoolean();byte control=r.ReadByte();Paused=(control&1)!=0;ReturningToTitle=(control&2)!=0;pauseRevision=r.ReadUInt16();
+                recipient=(control&4)!=0?Local:-1;
                 for(int k=0;k<8;k++)Glass[k]=r.ReadByte();
                 Towers=r.ReadBoolean();Stage=r.ReadByte();Supplies=r.ReadByte();Meter=r.ReadSingle();
                 r.Read(Shapes,0,4);r.Read(Doors,0,9);r.Read(Progress,0,Count);
@@ -208,6 +214,10 @@ internal sealed partial class LanArena : IDisposable
         }
         if(Hosting){
             for(int p=1;p<4;p++)if(peers[p]!=null && now-heard[p]>25){
+                if(Round==3 && Progress[p]>0){
+                    int door=Progress[p]-1;
+                    if(Occupants(door)<Doors[door])Progress[p]=0;
+                }
                 peers[p]=null;intent[p]=Vector2.zero;Life[p]=0;pending[p]=0;
                 if(Round==0){Seats&=~(1<<p);for(int k=0;k<4;k++)actions[p,k]=0;}
             }
@@ -244,7 +254,12 @@ internal sealed partial class LanArena : IDisposable
         using var w=new BinaryWriter(buffer);
         w.Write(Protocol);w.Write((byte)(Hosting?2:1));w.Write(Hosting?tokens[p]:token);w.Write(seq);w.Write(Code);
         if(Hosting){
-            w.Write((byte)p);w.Write((byte)Seats);w.Write((byte)Round);w.Write(TimeLeft);w.Write(Green);w.Write((byte)Story);w.Write(StoryTime);w.Write(VotesYes);w.Write(VotesNo);w.Write(Voted);w.Write(Route);w.Write(Trusted);w.Write((byte)((Paused?1:0)|(ReturningToTitle?2:0)));w.Write(pauseRevision);w.Write(Glass);w.Write(Towers);w.Write(Stage);w.Write(Supplies);w.Write(Meter);w.Write(Shapes);w.Write(Doors);w.Write(Progress);
+            w.Write(TugNeedle);w.Write(TugTarget);
+            w.Write((byte)p);w.Write((byte)Seats);w.Write((byte)Round);w.Write(TimeLeft);w.Write(Green);w.Write((byte)Story);w.Write(StoryTime);w.Write(VotesYes);w.Write(VotesNo);w.Write(Voted);
+            w.Write(p==recipient && Trusted && Round==6?Route:(byte)0);
+            w.Write(p==recipient && Trusted);
+            w.Write((byte)((Paused?1:0)|(ReturningToTitle?2:0)|(p==recipient?4:0)));
+            w.Write(pauseRevision);w.Write(Glass);w.Write(Towers);w.Write(Stage);w.Write(Supplies);w.Write(Meter);w.Write(Shapes);w.Write(Doors);w.Write(Progress);
             for(int i=0;i<Count;i++){
                 w.Write((short)Mathf.RoundToInt(Pos[i].x*100));w.Write((short)Mathf.RoundToInt(Pos[i].y*100));
                 w.Write(Life[i]);w.Write((byte)(Effect[i]|(Hostile[i]?128:0)));
@@ -256,6 +271,7 @@ internal sealed partial class LanArena : IDisposable
         socket.Send(packet,packet.Length,Hosting?peers[p]:server);
     }
     private void Simulate(float dt){
+        if(Round==1)dt=Mathf.Min(dt,TimeLeft);
         TimeLeft-=dt;
         Green=Mathf.Repeat(Durations[1]-TimeLeft,5.6f)<3.2f;
         bool waiting=false,any=false;
@@ -264,7 +280,11 @@ internal sealed partial class LanArena : IDisposable
             bool human=Human(i);
             ready[i]-=dt;effectEnd[i]-=dt;think[i]-=dt;
             if(effectEnd[i]<=0)Effect[i]=0;
-            bool finished=Round==1?Pos[i].y>=31:Round==6 && Pos[i].y>=8;
+            bool finished=Round==1?!human && Pos[i].y>=31:Round==6 && Pos[i].y>=8;
+            if(Round==1 && finished){
+                arrival.Walk(i,Pos[i].x,dt);
+                Pos[i]=arrival.Positions[i];
+            }
             if(finished)continue;
             var move=human?intent[i]:Vector2.up;
             bool attack=human?(pending[i]&1)!=0:Hostile[i] && ready[i]<=0;
@@ -276,15 +296,19 @@ internal sealed partial class LanArena : IDisposable
                 if(!human){
                     float light=Mathf.Repeat(Elapsed,5.6f);
                     move=Green && light>.12f+i%6*.07f && light<2.35f+i%8*.1f?Vector2.up:Vector2.zero;
-                    if(!Green && UnityEngine.Random.value<dt*(.04f+.025f*(i%8)))Life[i]--;
+                    if(!specialists[i] && !Green && UnityEngine.Random.value<dt*(.24f-.12f*Skill(i)))Life[i]--;
+                }
+                if(Green || (human && Pos[i].y>31)){
+                    Pos[i]+=move*dt*(human?5.5f:4.2f+i%7*.19f);
+                    Pos[i]=new Vector2(Mathf.Clamp(Pos[i].x,-8,8),Mathf.Clamp(Pos[i].y,-20,human?43.45f:31f));
+                    if(human ? Pos[i].y>31 : Pos[i].y>=31){
+                        movedRed[i]=false;
+                        continue;
+                    }
                 }
                 if(Green || move==Vector2.zero)movedRed[i]=false;
                 else if(!movedRed[i] && Mathf.Repeat(Durations[1]-TimeLeft,5.6f)>3.42f){Life[i]--;movedRed[i]=true;}
                 if(Life[i]==0){Effect[i]=3;}
-                if(Green && Life[i]>0){
-                    Pos[i]+=move*dt*(human?5.5f:4.2f+i%7*.19f);
-                    Pos[i]=new Vector2(Mathf.Clamp(Pos[i].x,-8,8),Mathf.Clamp(Pos[i].y,-20,31));
-                }
             }else if(Round==4){
                 if(human)move=ArenaView.GroundInput(move);
                 else if(Hostile[i]){
@@ -309,8 +333,7 @@ internal sealed partial class LanArena : IDisposable
             if(Round==6){
                 if(human){if((pending[i]&6)!=0)Step(i,(pending[i]&4)!=0);}
                 else if(think[i]<=0){
-                    int row=(int)Pos[i].y;
-                    Step(i,Glass[row]!=0 && UnityEngine.Random.value<.88f?right[row]:UnityEngine.Random.value<.5f);
+                    Step(i,false);
                     think[i]=1.2f+UnityEngine.Random.value*2;
                 }
             }
@@ -319,6 +342,13 @@ internal sealed partial class LanArena : IDisposable
             any=true;waiting|=Round==4 || (Round==1?Pos[i].y<31:Pos[i].y<8);
         }
         if(!any && !Array.Exists(Life,h=>h>0)){Begin(End);return;}
+        if(Round==1){
+            if(TimeLeft>0)return;
+            for(int i=0;i<Count;i++)
+                if(Human(i) ? Pos[i].y<=31 : Pos[i].y<31)Life[i]=0;
+            Begin(Array.Exists(Life,h=>h>0)?2:End);
+            return;
+        }
         if(Round==4)waiting=true;
         if(!waiting && Round!=4)for(int i=0;i<Count;i++)if(Life[i]>0 && Pos[i].y<(Round==1?31:8)){waiting=true;break;}
         if(!waiting || TimeLeft<=0){
@@ -332,8 +362,10 @@ internal sealed partial class LanArena : IDisposable
         for(int j=0;j<Count;j++){
             if(i==j || Life[j]==0 || Round==1 && Pos[j].y>=31 || Round==6 && (Pos[j].y>=8 || Pos[i].y==0))continue;
             if(Round==4 && (Human(i)?!Hostile[j]:Hostile[j]))continue;
+            if(Round==4 && specialists[j] && Life[j]==1)continue;
             float d=Vector2.Distance(Pos[i],Pos[j]);
-            if(d>range || pursue && Human(j) && d>4)continue;
+            if(d>range || pursue && Human(j) && d>4 && i!=nightLeader)continue;
+            if(pursue && Human(j) && i==nightLeader && d<=4)nightLeader=-1;
             float cost=pursue && Human(j)?d-30:d;
             if(cost<score){score=cost;best=j;}
         }
@@ -341,6 +373,7 @@ internal sealed partial class LanArena : IDisposable
     }
     private void Step(int i,bool east){
         int row=(int)Pos[i].y;if(row>=8 || Life[i]==0)return;
+        if(!Human(i))east=right[row] ^ (mistakeAt[i]==row);
         Glass[row]=(byte)(right[row]?2:1);
         if(east==right[row])Pos[i]=new Vector2(east?1:-1,row+1);
         else if(Human(i))Life[i]--;else Life[i]=0;

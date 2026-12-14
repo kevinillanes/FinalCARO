@@ -28,8 +28,38 @@ public sealed partial class PixelSurvivalGame
     private bool ropeChecked, isPractice;
     private Trial practiceTrial;
     private const float RopeContact=.83f;
-    internal static float RopePeriod(int turn)=>Mathf.Lerp(2.3f,1.5f,turn/(float)(RopeTurns-1));
-    private float RotationSeconds=>RopePeriod(ropeTurn);
+    private readonly float[] ropePeriods=new float[RopeTurns];
+    private float RotationSeconds=>ropePeriods[ropeTurn];
+
+    private static float TurnSeconds(int index)
+    {
+        float period=Mathf.Lerp(1.5f,2.3f,index/(float)(RopeTurns-1));
+        return index<RopeTurns/3 ? period/1.08f : period;
+    }
+
+    internal static float RopeDuration {
+        get {
+            float total=0;
+            for(int i=0;i<RopeTurns;i++)total+=TurnSeconds(i);
+            return total;
+        }
+    }
+
+    internal static void ShuffleRope(float[] periods)
+    {
+        // Start slow, then draw without replacement.
+        for(int i=0;i<RopeTurns;i++)periods[i]=TurnSeconds(i);
+        for(int turn=0;turn<RopeTurns;turn++){
+            int choice=-1,available=0;
+            for(int i=turn;i<RopeTurns;i++){
+                if(turn==0 ? periods[i]<2.2f : System.Math.Abs(periods[i]-periods[turn-1])<.14f)continue;
+                if(Random.Range(0,++available)==0)choice=i;
+            }
+            // If the last remaining speeds are too close, reshuffle the same set.
+            if(choice<0){turn=-1;continue;}
+            (periods[turn],periods[choice])=(periods[choice],periods[turn]);
+        }
+    }
     internal const float JumpDuration=.94f;
 
     private bool RiderAlive(int slot) => slot < 2 ? slot < humanCount && playerAlive[slot] : botRunnerAlive[slot-2];
@@ -48,7 +78,7 @@ public sealed partial class PixelSurvivalGame
     {
         Fill(new Rect(155,110,650,320),new Color(.04f,.07f,.12f,.96f));
         Label(new Rect(170,135,620,54),TrialNames[(int)practiceTrial],titleStyle);
-        Label(new Rect(180,205,600,60),practiceTrial==Trial.Rope?"Salta cuando la cuerda baje hacia tus pies. Son 18 vueltas, cada vez más rápidas.":"Pulsa cuando la aguja roja pase por el arco blanco. Cada acierto suma fuerza.",bodyStyle);
+        Label(new Rect(180,205,600,60),"Elige cuántas personas van a practicar.",bodyStyle);
         for (int n=1;n<=2;n++)
             if (GUI.Button(new Rect(185+(n-1)*305,285,285,55),n==1?"UN JUGADOR":"DOS JUGADORES",buttonStyle))
             {
@@ -56,6 +86,7 @@ public sealed partial class PixelSurvivalGame
                 isPractice=true;
                 for(int i=6;i<rivalBots;i++) botRunnerAlive[i]=false;
                 BeginTrial((int)practiceTrial);
+                screen=Screen.Controls;
             }
         if (GUI.Button(new Rect(390,365,180,38),"Volver al menú",buttonStyle)) screen=Screen.Title;
     }
@@ -64,6 +95,7 @@ public sealed partial class PixelSurvivalGame
     {
         ResetEliminations();
         ropeTurn=0;
+        ShuffleRope(ropePeriods);
         ropeSlots=new RopeRider[2+rivalBots];
         int place=0;
         for(int slot=0;slot<ropeSlots.Length;slot++)
@@ -78,7 +110,8 @@ public sealed partial class PixelSurvivalGame
         for(int slot=0;slot<ropeSlots.Length;slot++)
         {
             if(slot>=2)
-                ropeSlots[slot].decision=Random.value < .94f+.045f*craft[slot-2]
+                ropeSlots[slot].decision=(isPractice ? specialists[slot-2] || Random.value < .92f+.075f*craft[slot-2]
+                    : mistakeAt[slot-2]!=ropeTurn)
                     ? Random.Range(.64f,.78f) : .95f;
         }
     }
@@ -128,9 +161,8 @@ public sealed partial class PixelSurvivalGame
 
     private void DrawRopeRound()
     {
-        TimingCaption(new Rect(85,412,790,32),humanCount==1?"Salta al acercarse la cuerda · ESPACIO o W":"Salten al acercarse la cuerda · J1: ESPACIO o W · J2: ENTER o ↑");
         TimingCaption(new Rect(150,453,660,30),$"Vuelta {ropeTurn+1} de {RopeTurns}");
-        if(isPractice && GUI.Button(new Rect(12,12,122,31),"Volver al menú")) screen=Screen.Title;
+        if(isPractice && GUI.Button(new Rect(14,64,150,31),"Volver al menú")) screen=Screen.Title;
     }
 
     private void ResetEliminations()
@@ -151,26 +183,40 @@ public sealed partial class PixelSurvivalGame
         if(pos.x>=-3.52f && pos.x<=-2.40f && Mathf.Abs(pos.y-2.55f)<=.40f)return 0;
         return -1;
     }
+    internal const int FinalHealth=4;
+    internal enum FinalItem { None, Baton, Shield, Fork, Knife, Glass }
+    internal static readonly FinalItem[] FinalStock={
+        FinalItem.Baton,FinalItem.Shield,FinalItem.Fork,FinalItem.Knife,FinalItem.Glass,FinalItem.Shield
+    };
+    internal static string ItemName(int item)=>(FinalItem)item switch {
+        FinalItem.Baton=>"Bastón",FinalItem.Shield=>"Escudo",FinalItem.Fork=>"Tenedor",
+        FinalItem.Knife=>"Cuchillo",FinalItem.Glass=>"Vaso",_=>"Sin objeto"
+    };
     private bool[] supplies;
     private void PrepareFinal()
     {
         ResetEliminations();
         champion=-1; towers=LivingHumans==2;
-        supplies=new[]{true,true,true};
+        supplies=new bool[FinalStock.Length];
+        System.Array.Fill(supplies,true);
         finalists=new Finalist[2+rivalBots];
         int rank=0;
         for(int i=0;i<finalists.Length;i++){
             if(!RiderAlive(i)) continue;
             int tower=rank%3;
             float angle=(rank/3)*2.4f+(i==1?1f:0);
-            finalists[i]=new Finalist{hp=4, facing=Vector2.right,
+            finalists[i]=new Finalist{hp=FinalHealth, facing=Vector2.right,
                 pos=towers?TowerCenter(tower,0)+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*1.35f:
                 new Vector2(5.6f*Mathf.Cos(rank*2.4f),3.2f*Mathf.Sin(rank*2.4f)),
                 nextAttack=.8f+.08f*(rank%8)};
             rank++;
         }
     }
-    private static Vector2 SupplyPosition(int n,bool towers,float trialTime)=>towers?TowerCenter(n,trialTime):new Vector2((n-1)*4f,-1.4f);
+    internal static Vector2 SupplyPosition(int n,bool towers,float trialTime){
+        int column=n%3;
+        if(towers)return TowerCenter(column,trialTime)+new Vector2(0,n<3?-1.8f:1.8f);
+        return new Vector2((column-1)*4f,n<3?-1.8f:1.4f);
+    }
     internal static int NearestFinalOpponent(Finalist[] cast,int i,System.Predicate<int> alive){
         int best=-1;float distance=float.PositiveInfinity;
         for(int j=0;j<cast.Length;j++){
@@ -186,10 +232,11 @@ public sealed partial class PixelSurvivalGame
         if(j<0) return;
         ref var b=ref finalists[j];
         Vector2 offset=b.pos-a.pos;
-        if(offset.magnitude>(a.item==1?2.15f:1.65f) || b.dodge>0 || b.airborne>.25f) return;
+        bool boosted=a.item!=0 && a.item!=(int)FinalItem.Shield;
+        if(offset.magnitude>(boosted?2.15f:1.65f) || b.dodge>0 || b.airborne>.25f) return;
         Vector2 dir=offset.sqrMagnitude>.001f?offset.normalized:a.facing;
         b.velocity=dir*(push?10f:3.6f); b.hurt=.27f;
-        if(!push){int damage=a.item==1?2:1;if(b.item==2){damage=0;b.item=0;} b.hp-=damage;}
+        if(!push){int damage=boosted?2:1;if(b.item==(int)FinalItem.Shield){damage=0;b.item=0;} b.hp-=damage;}
         if(audible)sound?.Invoke(push?.75f:.56f);
         if(b.hp<=0) eliminate(j);
     }
@@ -203,9 +250,9 @@ public sealed partial class PixelSurvivalGame
                 if(f.item==0 && distance>2f){
                     
                     float best=guarded?5f:3.8f;
-                    for(int n=0;n<3;n++){
+                    for(int n=0;n<supplies.Length;n++){
                         if(!supplies[n])continue;
-                        float cost=Vector2.Distance(f.pos,SupplyPosition(n,towers,trialTime))-(guarded && n==1?1.1f:0);
+                        float cost=Vector2.Distance(f.pos,SupplyPosition(n,towers,trialTime))-(guarded && FinalStock[n]==FinalItem.Shield?1.1f:0);
                         if(cost<best){best=cost; target=SupplyPosition(n,towers,trialTime);}
                     }
                 }
@@ -226,9 +273,9 @@ public sealed partial class PixelSurvivalGame
             if(jump && f.airborne<=0 && f.hurt<=0){
                 f.airborne=.68f;f.takeoffHeight=towers?RoofHeight(standing):.05f;
             }
-            if(dodge && f.recovery<=0){f.dodge=.25f; f.recovery=1.45f;f.velocity=f.facing*7f;}
+            if(dodge && f.recovery<=0){f.dodge=.25f; f.recovery=human?1.45f:Mathf.Lerp(1.8f,1.2f,skill);f.velocity=f.facing*7f;}
             if(!human && (attack || push) && trialTime>=f.nextAttack && !f.windup && f.hurt<=0){
-                f.windup=true; f.pushing=push; f.commitAt=trialTime+.24f+.26f*(1f-courage);
+                f.windup=true; f.pushing=push; f.commitAt=trialTime+Mathf.Lerp(.54f,.22f,.4f*courage+.6f*skill);
                 if(audible)sound?.Invoke(.81f);
             }
             if(f.windup){
@@ -244,8 +291,8 @@ public sealed partial class PixelSurvivalGame
                 // The banquet table occupies the north side of the hall.
                 if(Mathf.Abs(f.pos.x)<4.8f) f.pos.y=Mathf.Min(f.pos.y,2.15f);
             }
-            for(int n=0;n<3;n++) if(supplies[n] && Vector2.Distance(f.pos,SupplyPosition(n,towers,trialTime))<.82f){
-                supplies[n]=false; f.pickup=.30f; f.item=n==1?2:1;if(human)sound?.Invoke(1.4f);
+            for(int n=0;n<supplies.Length;n++) if(supplies[n] && Vector2.Distance(f.pos,SupplyPosition(n,towers,trialTime))<.82f){
+                supplies[n]=false; f.pickup=.30f; f.item=(int)FinalStock[n];if(human)sound?.Invoke(1.4f);
             }
     }
     private void UpdateFinal(Keyboard keys,float dt){
@@ -254,8 +301,8 @@ public sealed partial class PixelSurvivalGame
             int rival=NearestFinalOpponent(finalists,i,RiderAlive);if(rival<0)break;
             bool human=i<2;var input=controls[human?i:0];
             StepFinalist(finalists,i,rival,towers,trialTime,dt,supplies,human,human?ArenaView.GroundInput(input.Direction(keys)):Vector2.zero,
-                human&&Pressed(keys,input.Action),human&&Pressed(keys,input.Dodge),human&&Pressed(keys,input.Attack),human&&Pressed(keys,input.Push),
-                human&&keys[input.Dodge].isPressed,human?0:nerve[i-2],human?0:craft[i-2],!human && (temperament[i-2]==Temperament.Prudente || temperament[i-2]==Temperament.Temeroso),
+                human&&Pressed(keys,input.Action),human&&Pressed(keys,input.FinalDodge),human&&Pressed(keys,input.FinalAttack),human&&Pressed(keys,input.FinalPush),
+                human&&keys[input.Run].isPressed,human?0:nerve[i-2],human?0:craft[i-2],!human && (temperament[i-2]==Temperament.Prudente || temperament[i-2]==Temperament.Temeroso),
                 EliminateRider,Chime,human || rival<2);
         }
         int count=0;
@@ -268,13 +315,8 @@ public sealed partial class PixelSurvivalGame
     }
     private void DrawFinal()
     {
-        Fill(new Rect(30,376,900,120),new Color(.035f,.05f,.09f,.96f));
-        string health="";
-        for(int i=0;i<humanCount;i++) health+=$"   J{i+1} · {(playerAlive[i]?finalists[i].hp+" vidas":"fuera")} · {(finalists[i].item==1?"arma":finalists[i].item==2?"escudo":"sin objeto")}";
-        Label(new Rect(40,378,880,112),(towers?"AZOTEAS · Salta entre torres":"CENA · Sobrevive al último duelo")+health+
-            "\nJ1 WASD · F golpe · G empujón · Espacio salto · Mayús esquiva/carrera"+
-            (humanCount==2?"\nJ2 Flechas · Punto golpe · Coma empujón · Enter salto · Mayús der. esquiva/carrera":"")+
-            "\nPasa sobre un objeto para recogerlo. Gana el último en pie.",smallStyle);
+        for(int i=0;i<humanCount;i++)
+            DrawHealth(humanCount==1?480:290+i*380,430,i,playerAlive[i]?finalists[i].hp:0,ItemName(finalists[i].item),FinalHealth);
     }
 
     private void DrawWelcome()

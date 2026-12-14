@@ -11,17 +11,17 @@ public sealed partial class CampaignStage25D
     private void BuildCarousel()
     {
         sceneCamera.backgroundColor = new Color(.105f,.085f,.18f);
-        Box("Pista de la feria",new Vector3(0,-.25f,0),new Vector3(22,.5f,18),floorMat);
+        Box("Pista de la feria",new Vector3(0,-.25f,0),new Vector3(28,.5f,22),floorMat);
         Cylinder("Cenefa de la pista",new Vector3(0,.014f,0),4.95f,.025f,goldMat);
         Cylinder("Anillo de la pista",new Vector3(0,.032f,0),4.84f,.025f,pinkMat);
         Cylinder("Borde interior",new Vector3(0,.05f,0),4.55f,.025f,whiteMat);
-        Box("Pared del fondo",new Vector3(0,2.6f,8.2f),new Vector3(22,5.2f,.5f),wallMat);
+        Box("Pared del fondo",new Vector3(0,2.6f,9.9f),new Vector3(28,5.2f,.5f),wallMat);
         for (int side=-1;side<=1;side+=2)
-            Box("Pared lateral",new Vector3(side*10.8f,side<0?.32f:2.2f,.8f),new Vector3(.4f,side<0?.64f:4.4f,15),wallMat);
-        for (int stripe=0;stripe<19;stripe++)
+            Box("Pared lateral",new Vector3(side*13.8f,side<0?.32f:2.2f,.8f),new Vector3(.4f,side<0?.64f:4.4f,18),wallMat);
+        for (int stripe=0;stripe<25;stripe++)
         {
-            Box("Franja del pabellón",new Vector3(stripe*1.12f-10,4.5f,7.89f),new Vector3(1.12f,1.45f,.12f),stripe%2==0?pinkMat:whiteMat);
-            Sphere("Guirnalda",new Vector3(stripe*1.12f-10,3.78f+.13f*Mathf.Cos(stripe*Mathf.PI/3),7.77f),.20f,goldMat);
+            Box("Franja del pabellón",new Vector3((stripe-12)*1.12f,4.5f,9.59f),new Vector3(1.12f,1.45f,.12f),stripe%2==0?pinkMat:whiteMat);
+            Sphere("Guirnalda",new Vector3((stripe-12)*1.12f,3.78f+.13f*Mathf.Cos(stripe*Mathf.PI/3),9.47f),.20f,goldMat);
         }
         carouselPlatform = new GameObject("Plataforma giratoria").transform;
         carouselPlatform.SetParent(stageRoot,false);
@@ -56,7 +56,7 @@ public sealed partial class CampaignStage25D
             frame.SetParent(stageRoot,false);
             frame.localPosition=new Vector3(entry.x,0,entry.y);
             // Each side opening faces the middle and remains visible from the playing camera.
-            frame.localRotation=Quaternion.Euler(0,entry.x < -8 ? -5 : entry.x > 8 ? 58 : 0,0);
+            frame.localRotation=Quaternion.Euler(0,entry.x < -10 ? -5 : entry.x > 10 ? 58 : 0,0);
             Material trim=d%3==0?pinkMat:d%3==1?blueMat:goldMat;
             Box("Interior",new Vector3(0,1.22f,1.85f),new Vector3(2.3f,2.45f,.27f),darkMat,frame);
             Box("Piso del cuarto",new Vector3(0,.07f,1.15f),new Vector3(2.22f,.12f,1.8f),floorMat,frame);
@@ -120,10 +120,10 @@ public sealed partial class CampaignStage25D
         {
             Transform shutter=carouselShutters[d];
             Vector3 scale=shutter.localScale;
-            scale.y=Mathf.MoveTowards(scale.y,open?.10f:2.4f,Time.deltaTime*9f);
+            scale.y=Mathf.MoveTowards(scale.y,open && capacity[d]>0?.10f:2.4f,Time.deltaTime*9f);
             shutter.localScale=scale;
             shutter.localPosition=new Vector3(0,2.45f-scale.y*.5f,.48f);
-            doorLamps[d].sharedMaterial=!open?whiteMat:counts[d]==capacity[d]?greenMat:counts[d]>capacity[d]?redMat:goldMat;
+            doorLamps[d].sharedMaterial=!open?whiteMat:capacity[d]==0?redMat:counts[d]==capacity[d]?greenMat:goldMat;
         }
         for (int i=0;i<actors.Count;i++)
         {
@@ -189,9 +189,9 @@ public sealed partial class CampaignStage25D
             Vector2 point=CarouselLabel(new Vector3(entry.x,3f,entry.y));
             bool one=rooms[0]==d, two=humans==2 && rooms[1]==d;
             string marker=one && two?"J1 + J2":one?"J1":two?"J2":"";
-            string count=counts[d]+"/"+capacity[d];
+            string count=capacity[d]==0?"X":counts[d]+"/"+capacity[d];
             Rect badge=new Rect(point.x-29,point.y-13,58,24);
-            GUI.color=counts[d]==capacity[d]?new Color(.06f,.36f,.22f,.96f):counts[d]>capacity[d]?new Color(.6f,.08f,.16f,.96f):new Color(.06f,.06f,.14f,.94f);
+            GUI.color=capacity[d]==0?new Color(.6f,.08f,.16f,.96f):counts[d]==capacity[d]?new Color(.06f,.36f,.22f,.96f):new Color(.06f,.06f,.14f,.94f);
             GUI.DrawTexture(badge,Texture2D.whiteTexture);
             GUI.color=Color.white;
             GUI.Label(badge,(d+1)+" · "+count,style);

@@ -76,9 +76,9 @@ public sealed partial class CampaignStage25D
         if (HasCarousel)
         {
             focus=new Vector3(0,1.4f,1.5f);
-            size=Mathf.Max(8.6f,12.9f/aspect);
+            size=Mathf.Max(10.75f,16.2f/aspect);
         }
-        if(stage && trial==Cookie) size=Mathf.Max(9.3f,14.6f/aspect);
+        if(stage && trial==Cookie){FrameCookieRoom(screen==Interlude);return;}
         if (screen==Interlude) focus+=Vector3.right*Mathf.Lerp(-1.5f,0,Mathf.SmoothStep(0,1,phase/6));
         AimCamera(focus,follow,size);
     }
@@ -112,8 +112,8 @@ public sealed partial class CampaignStage25D
         for (int side=-1;side<=1;side+=2)
         {
             float x=side*10;
-            Box("Camino de ronda",new Vector3(x,-.06f,10),new Vector3(2,.14f,58),terracotta);
-            Box("Muro de recinto",new Vector3(x+side*1.3f,side>0?1.55f:.3f,10),new Vector3(.45f,side>0?3.1f:.6f,59),sandstone);
+            Box("Camino de ronda",new Vector3(x,-.06f,13.5f),new Vector3(2,.14f,65),terracotta);
+            Box("Muro de recinto",new Vector3(x+side*1.3f,side>0?1.55f:.3f,13.5f),new Vector3(.45f,side>0?3.1f:.6f,66),sandstone);
             for(int i=0;i<8;i++)
             {
                 float z=-15+i*7.5f;
@@ -147,11 +147,11 @@ public sealed partial class CampaignStage25D
         }
     }
 
-    private void PaintWall(string label,Vector3 center,Vector2 size)
+    private void PaintWall(string label,Vector3 center,Vector2 size,Transform parent=null)
     {
         // Painted panels sit against the actual elevation: all marks share the wall's plane.
-        var panel=Box(label,center,new Vector3(size.x,size.y,.09f),wallMat);
-        float z=panel.transform.position.z-.085f;
+        Box(label,center,new Vector3(size.x,size.y,.09f),wallMat,parent);
+        float z=center.z-.085f;
         for(int section=-1;section<=1;section++)
         {
             float x=center.x+section*size.x*.29f,y=center.y+.05f*size.y,r=size.y*.18f;
@@ -162,11 +162,11 @@ public sealed partial class CampaignStage25D
                 float a=start+i*2*Mathf.PI/corners,b=start+(i+1)*2*Mathf.PI/corners;
                 var first=new Vector3(x+r*Mathf.Cos(a),y+r*Mathf.Sin(a),z);
                 var second=new Vector3(x+r*Mathf.Cos(b),y+r*Mathf.Sin(b),z);
-                var edge=Box("Esmalte", (first+second)*.5f,new Vector3((first-second).magnitude+.02f,.087f,.07f),section==0?pinkMat:goldMat);
-                edge.transform.right=(second-first).normalized;
+                var edge=Box("Esmalte", (first+second)*.5f,new Vector3((first-second).magnitude+.02f,.087f,.07f),section==0?pinkMat:goldMat,parent);
+                edge.transform.localRotation=Quaternion.FromToRotation(Vector3.right,second-first);
             }
         }
-        Box("Zócalo",new Vector3(center.x,center.y-size.y*.30f,z),new Vector3(size.x,.19f,.1f),blueMat);
+        Box("Zócalo",new Vector3(center.x,center.y-size.y*.30f,z),new Vector3(size.x,.19f,.1f),blueMat,parent);
     }
 
     private void BuildWardDetails()

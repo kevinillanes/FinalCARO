@@ -5,7 +5,7 @@ public sealed partial class CampaignStage25D
     private Material bankGlass;
     private LineRenderer swingRope;
     internal bool Towers;
-    private readonly Transform[] roofs=new Transform[3], prizes=new Transform[3];
+    private readonly Transform[] roofs=new Transform[3], prizes=new Transform[PixelSurvivalGame.FinalStock.Length];
     private int ropeParticipants;
     private float swingSpan=9.7f;
     private Transform exitLeft, exitRight;
@@ -149,6 +149,77 @@ public sealed partial class CampaignStage25D
         }
     }
 
+    private readonly Sprite[,] itemIcons=new Sprite[6,2];
+    private Sprite ItemIcon(int item,bool outlined)
+    {
+        int variant=outlined?1:0;
+        if(itemIcons[item,variant]!=null)return itemIcons[item,variant];
+        string[] rows=((PixelSurvivalGame.FinalItem)item switch {
+            PixelSurvivalGame.FinalItem.Fork=>"W..W..W/W..W..W/W..W..W/W..W..W/SW.W.WS/.SWWWS./..SWS../..SWS../..SWS../..SWS../..SWS../..SWS../..SSS..",
+            PixelSurvivalGame.FinalItem.Knife=>"....W/...WW/..SWW/.SSWW/.SSWW/.SSWW/.SSWW/.SSWW/..GGG/..BNB/..BGB/..BNB/..BBB",
+            PixelSurvivalGame.FinalItem.Glass=>"WWWWWWWWW/WCCCCCCCS/WS.....CS/.W....CS./.WCCCCCS./.WBBBBBS./..WBBBS../..WCCCS../...SWS.../...SWS.../.SSWWWSS./",
+            PixelSurvivalGame.FinalItem.Shield=>"....G..../..GGWGG../GGWWWWWGG/GCBBCBBBG/GCBBCBBBG/GCCCCCCCG/GCBBCBBBG/GCBBCBBBG/.GBBCBBG./..GBCBG../...GGG.../....G....",
+            _=>".GGG./GWWGG/GWGGG/.WGG./.WGG./.WGG./.WGG./.WGG./.GGG./.BNB./.BNB./.BNB./.GGG."
+        }).TrimEnd('/').Split('/');
+        const int w=14,h=18;
+        var pixels=new Color32[w*h];
+        for(int y=0;y<rows.Length;y++)for(int x=0;x<rows[y].Length;x++){
+            int index=(h-3-y)*w+(w-rows[y].Length)/2+x;
+            pixels[index]=rows[y][x] switch {
+                'W'=>new Color32(255,255,240,255),'S'=>new Color32(157,182,211,255),
+                'C'=>new Color32(98,235,248,255),'G'=>new Color32(255,189,63,255),
+                'B'=>new Color32(50,104,180,255),'N'=>new Color32(31,37,63,255),_=>default
+            };
+        }
+        // Expand just the opaque silhouette, leaving the corners transparent.
+        for(int pass=0;pass<(outlined?2:1);pass++){
+            var source=(Color32[])pixels.Clone();
+            for(int y=1-pass;y<h-1+pass;y++)for(int x=1-pass;x<w-1+pass;x++){
+                int i=y*w+x;
+                if(source[i].a!=0)continue;
+                if((x>0 && source[i-1].a!=0)||(x<w-1 && source[i+1].a!=0)||
+                   (y>0 && source[i-w].a!=0)||(y<h-1 && source[i+w].a!=0))
+                    pixels[i]=!outlined?new Color32(26,24,44,255):pass==0?new Color32(255,99,99,255):new Color32(167,22,54,255);
+            }
+        }
+        var tex=new Texture2D(w,h,TextureFormat.RGBA32,false){filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp};
+        tex.SetPixels32(pixels);tex.Apply(false,true);
+        return itemIcons[item,variant]=Sprite.Create(tex,new Rect(0,0,w,h),Vector2.one*.5f,15f,0,SpriteMeshType.FullRect);
+    }
+
+    private void ShowSupplies(float now,bool[] stock,byte mask)
+    {
+        if(Towers)for(int n=0;n<roofs.Length;n++){
+            Vector2 c=PixelSurvivalGame.TowerCenter(n,now);
+            roofs[n].position=new Vector3(c.x,0,c.y);
+        }
+        for(int n=0;n<prizes.Length;n++){
+            bool available=stock!=null?stock[n]:(mask&(1<<n))!=0;
+            prizes[n].gameObject.SetActive(available);
+            if(!available)continue;
+            Vector2 p=PixelSurvivalGame.SupplyPosition(n,Towers,now);
+            float y=(Towers?PixelSurvivalGame.RoofHeight(n%3):0)+.68f+.065f*Mathf.Sin(now*3+n);
+            prizes[n].SetPositionAndRotation(new Vector3(p.x,y,p.y),ArenaView.Rotation*Quaternion.Euler(0,0,12));
+        }
+    }
+
+    private void ShowEquipment(GameObject actor,int item,float angle)
+    {
+        Transform hand=actor.transform.Find("Equipo");
+        if(item==0){if(hand!=null)hand.gameObject.SetActive(false);return;}
+        if(hand==null){
+            hand=new GameObject("Equipo").transform;
+            hand.SetParent(actor.transform,false);
+            hand.localScale=Vector3.one*.86f;
+            hand.gameObject.AddComponent<SpriteRenderer>().sortingOrder=1;
+        }
+        hand.gameObject.SetActive(true);
+        hand.GetComponent<SpriteRenderer>().sprite=ItemIcon(item,false);
+        float side=actor.GetComponent<SpriteRenderer>().flipX?-1:1;
+        hand.localPosition=new Vector3(side*.66f,.85f,-.1f);
+        hand.localRotation=Quaternion.Euler(0,0,-side*angle);
+    }
+
     private void BuildFinal()
     {
         sceneCamera.backgroundColor=new Color(.09f,.09f,.17f);
@@ -208,8 +279,13 @@ public sealed partial class CampaignStage25D
                     Box("Franjas de ventanas",new Vector3(i*4,-7+h*w/4,11.45f+Mathf.Abs(i)%2*3),new Vector3(2.55f,.17f,.13f),goldMat);
             }
         }
-        for(int n=0;n<3;n++)
-            prizes[n]=Box(n==1?"Escudo":"Bastón",Vector3.zero,n==1?new Vector3(.66f,.16f,.53f):new Vector3(.22f,.18f,1.05f),n==1?blueMat:goldMat).transform;
+        for(int n=0;n<prizes.Length;n++){
+            int item=(int)PixelSurvivalGame.FinalStock[n];
+            var icon=new GameObject(PixelSurvivalGame.ItemName(item)).AddComponent<SpriteRenderer>();
+            icon.transform.SetParent(stageRoot,false);
+            icon.sprite=ItemIcon(item,true);
+            prizes[n]=icon.transform;
+        }
         Box("Palco de los VIP",new Vector3(0,1.62f,6.5f),new Vector3(10.3f,.54f,2.8f),woodMat);
         for(int support=-1;support<=1;support++)
             Box("Soporte del palco",new Vector3(support*4.5f,Towers?-3.2f:.64f,6.5f),new Vector3(.48f,Towers?9.12f:1.45f,1.5f),wallMat);
@@ -230,13 +306,7 @@ public sealed partial class CampaignStage25D
     internal void ShowFinal(PixelSurvivalGame.Finalist[] cast,bool towers,bool[] stock,float now,int humans,bool[] players,bool[] bots,float[] outAt)
     {
         if(cast==null || prizes[0]==null)return;
-        for(int n=0;n<3;n++){
-            Vector2 c=PixelSurvivalGame.TowerCenter(n,now);
-            if(towers)roofs[n].position=new Vector3(c.x,0,c.y);
-            Vector2 item=towers?c:new Vector2((n-1)*4,-1.4f);
-            prizes[n].position=new Vector3(item.x,(towers?PixelSurvivalGame.RoofHeight(n):0)+.13f,item.y);
-            prizes[n].gameObject.SetActive(stock[n]);
-        }
+        ShowSupplies(now,stock,0);
         if(lastScreen==Round && (players[0] || players[1])){
             Vector2 a=cast[players[0]?0:1].pos,b=cast[players[1]?1:0].pos;
             Vector2 mid=(a+b)*.5f;
@@ -261,17 +331,7 @@ public sealed partial class CampaignStage25D
                 sr.sprite=characterArt.Frame(CastSkin.Green_Unarmed,motion,view,(int)(elapsed*18),poses[actors[i]].Participant,poses[actors[i]].Human,i>=2);
                 sr.flipX=Vector2.Dot(f.facing,ArenaView.Right)<0;
             }
-            if(alive && f.item!=0){
-                Transform hand=actors[i].transform.Find("Equipo");
-                if(hand==null){
-                    var gear=Box("Equipo",new Vector3(.64f,.85f,-.1f),f.item==1?new Vector3(.14f,.74f,.13f):new Vector3(.52f,.60f,.12f),f.item==1?goldMat:blueMat,actors[i].transform);
-                    hand=gear.transform;
-                }
-                hand.localScale=f.item==1?new Vector3(.14f,.74f,.13f):new Vector3(.52f,.60f,.12f);
-                hand.localRotation=Quaternion.Euler(0,0,15+Mathf.Sin(f.attack/.32f*Mathf.PI)*85);
-            }else {
-                Transform gear=actors[i].transform.Find("Equipo");if(gear!=null)Destroy(gear.gameObject);
-            }
+            ShowEquipment(actors[i],alive?f.item:0,15+Mathf.Sin(f.attack/.32f*Mathf.PI)*85);
             if(alive && f.windup)actors[i].GetComponent<SpriteRenderer>().color=new Color(1,.65f,.42f);
             if(alive && f.hurt>0)actors[i].GetComponent<SpriteRenderer>().color=new Color(1,.56f,.5f);
         }

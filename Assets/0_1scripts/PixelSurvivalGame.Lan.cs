@@ -97,18 +97,19 @@ public sealed partial class PixelSurvivalGame
         if(lan.Playing && LanDead && (watched<0 || lan.Life[watched]==0))watched=lan.NextLiving(-1);
         bool live=lan.Local>=0 && lan.Playing && !LanDead;
         bool input=lan.Story==LanArena.Beat.Play?live:lan.Hosting;
-        Key action=lan.Story!=LanArena.Beat.Play?Key.Space:lan.Round==1 || lan.Round==6?Key.G:lan.Round==4 || lan.Round==8?Key.F:Key.Space;
+        Key action=lan.Story!=LanArena.Beat.Play?Key.Space:lan.Round==1 || lan.Round==6?Key.G:lan.Round==4?Key.F:lan.Round==8?controls[0].FinalAttack:Key.Space;
         try{
             lan.Tick(!live || k==null?Vector2.zero:controls[0].Direction(k),input && k!=null && (Pressed(k,action) || lan.Story==LanArena.Beat.Play && (lan.Round==7 && Pressed(k,Key.W) || lan.Round==5 && Pressed(k,Key.A))),
-                live && k!=null && Pressed(k,lan.Round==8 || lan.Round==4?Key.Space:Key.A),live && k!=null && Pressed(k,lan.Round==8?Key.LeftShift:Key.D),
-                Time.unscaledDeltaTime,(cursor-origin)/scale,mouse?.leftButton.isPressed==true,LanCookie?cookieResult:storyChoice,live && k!=null && Pressed(k,Key.G),live && k?.leftShiftKey.isPressed==true);
+                live && k!=null && Pressed(k,lan.Round==8 || lan.Round==4?Key.Space:Key.A),live && k!=null && Pressed(k,lan.Round==8?controls[0].FinalDodge:Key.D),
+                Time.unscaledDeltaTime,(cursor-origin)/scale,mouse?.leftButton.isPressed==true,LanCookie?cookieResult:storyChoice,live && k!=null && Pressed(k,lan.Round==8?controls[0].FinalPush:Key.G),live && k!=null && k[controls[0].Run].isPressed);
+            if(lan.Story!=lastBeat){lastBeat=lan.Story;storyChoice=0;}
             SyncPause();
         }catch(Exception e) when(e is SocketException || e is IOException){CloseLan();lanMessage=e.Message;}
     }
     private void DrawLan(){
         if(lan!=null && lan.Playing){
             if(lan.Story!=LanArena.Beat.Play)DrawNetworkStory();else DrawLanTrial();
-            if(LanDead && lan.Story!=LanArena.Beat.Exit){
+            if(LanDead && lan.Story!=LanArena.Beat.Exit && lan.Story!=LanArena.Beat.Controls){
                 if(!watching){if(GUI.Button(new Rect(265,86,430,42),"Eliminado · Quedarme como espectador",buttonStyle))watching=true;}
                 else if(watched>=0 && GUI.Button(new Rect(240,76,480,35),$"Viendo al participante {watched+1:000} · Cambiar",smallStyle))watched=lan.NextLiving(watched);
             }
@@ -119,7 +120,7 @@ public sealed partial class PixelSurvivalGame
             Fill(new Rect(116,65,728,406),new Color(.04f,.06f,.09f,.97f));
             Label(new Rect(130,80,700,55),"SALA EN RED LOCAL",titleStyle);
             if(lan==null){
-                Label(new Rect(150,140,660,38),"1 a 4 jugadores · 100 concursantes",bodyStyle);
+                Label(new Rect(150,140,660,38),$"1 a 4 jugadores · {LanArena.Count} concursantes",bodyStyle);
                 Label(new Rect(150,176,660,32),"Ocho pruebas · Final al azar",smallStyle);
                 if(GUI.Button(new Rect(295,214,370,44),"Crear partida",buttonStyle))OpenLan(true);
                 GUI.Label(new Rect(146,271,176,32),"Código de sala",smallStyle);
@@ -145,7 +146,7 @@ public sealed partial class PixelSurvivalGame
                 Label(new Rect(150,203,660,90),winner,bodyStyle);
             }
         }
-        if((lan==null || !lan.Playing || LanDead || lan.Story==LanArena.Beat.Exit) && GUI.Button(new Rect(12,12,116,32),"Salir de LAN")){
+        if((lan==null || !lan.Playing || LanDead || lan.Story==LanArena.Beat.Exit) && GUI.Button(new Rect(12,lan!=null && lan.Playing && lan.Story==LanArena.Beat.Play?64:12,116,32),"Salir de LAN")){
             LeaveNetwork();
         }
     }
@@ -155,7 +156,8 @@ public sealed partial class PixelSurvivalGame
             case LanArena.Beat.Kidnap:DrawKidnap();return;
             case LanArena.Beat.Dorm:DrawWelcome();return;
             case LanArena.Beat.Brief:DrawInterlude();return;
-            case LanArena.Beat.Betrayal:insiderBetrayed=lan.Trusted;DrawBetrayal();return;
+            case LanArena.Beat.Controls:DrawControls();return;
+            case LanArena.Beat.Betrayal:insiderBetrayed=lan.NereaChosen && lan.Trusted;DrawBetrayal();return;
         }
         Fill(new Rect(130,110,700,300),new Color(.04f,.06f,.10f,.94f));
         string title="PRUEBA SUPERADA",line="Los supervivientes pasan a la siguiente prueba.",yes="",no="";
@@ -164,7 +166,14 @@ public sealed partial class PixelSurvivalGame
             case LanArena.Beat.Act:title="EL ACTA";line=$"Seguir: {lan.VotesYes} · Salir: {lan.VotesNo}";break;
             case LanArena.Beat.Exit:title="LA PUERTA ABIERTA";line="Los cerrojos ceden. Esta vez el grupo vuelve a casa.";break;
             case LanArena.Beat.Alliance:line="Un participante te ofrece protegerte esta noche si compartes tu ración.";yes="COMPARTIR";no="GUARDAR RACIÓN";break;
-            case LanArena.Beat.Insider:title="EL GUARDIA ENMASCARADO";line="Soy Nerea. Estoy infiltrada entre los guardias. Puedo revelarte qué paneles son seguros. ¿Confías en mí?";yes="CONFIAR";no="NO CONFIAR";break;
+            case LanArena.Beat.Insider:
+                if(!lan.NereaChosen){
+                    line=$"Preparando el puente de cristal…  {Mathf.Max(0,Mathf.CeilToInt(25-lan.StoryTime))} s";
+                    break;
+                }
+                title="EL GUARDIA ENMASCARADO";
+                line="Soy Nerea. Solo tú puedes ver este mensaje. Puedo revelarte qué paneles son seguros. ¿Confías en mí?";
+                yes="CONFIAR";no="NO CONFIAR";break;
         }
         Label(new Rect(150,126,660,55),title,titleStyle);Label(new Rect(160,190,640,92),line,bodyStyle);
         if(yes.Length>0 && !LanDead && (lan.Voted&(1<<lan.Local))==0){
@@ -176,25 +185,45 @@ public sealed partial class PixelSurvivalGame
         int p=lan.Local;
         string title=TrialNames[lan.Round-1],hint="";
         switch(lan.Round){
-            case 1: title=lan.Green?"VERDE · AVANZA":"ROJO · DETENTE";hint="WASD para moverte · G para empujar";break;
+            case 1: title=lan.Green?"VERDE · AVANZA":"ROJO · DETENTE";break;
             case 2:
-                if(!LanDead && lanCookieRound==2){
-                    if(cookieResult==0){DrawCookie();return;}
-                    hint="Figura terminada · Esperando al resto";
-                }
+                if(!LanDead && lanCookieRound==2 && cookieResult!=0)hint="Figura terminada · Esperando al resto";
                 break;
             case 3:
-                title=$"CARRUSEL · VUELTA {lan.Stage}/3 · GRUPOS DE {lan.Doors[0]}";
-                hint=lan.Elapsed<4?"Espera a que se abran las puertas.":"WASD · ESPACIO entra o sale. Llena el cupo exacto.";
+                title=$"CARRUSEL · VUELTA {lan.Stage}/3 · GRUPOS DE {lan.GroupSize}";
+                if(!lan.DoorsOpen)hint="Las puertas están cerradas";
+                if(!LanDead && lan.Progress[p]>0){
+                    int door=lan.Progress[p]-1,inside=lan.Occupants(door);
+                    hint=inside==lan.Doors[door]
+                        ? $"Puerta {door+1} · Grupo confirmado · {inside}/{lan.Doors[door]}"
+                        : $"Puerta {door+1} · {inside}/{lan.Doors[door]}";
+                }
                 stage25D.DrawLanDoors(lan,smallStyle);break;
-            case 4: hint="WASD para moverte · F ataca · ESPACIO bloquea";break;
-            case 5: DrawTugDial(lan.Elapsed,lan.Meter,true);break;
-            case 6: if(lan.Trusted){string path="";for(int n=0;n<8;n++)path+=((lan.Route&(1<<n))==0?" I":" D");TimingCaption(new Rect(210,80,540,30),"Pista de Nerea ·"+path);}hint="A izquierda · D derecha · G empuja en tu panel";break;
-            case 7: hint="ESPACIO o W para saltar · Vuelta "+Mathf.Min(18,1+Mathf.FloorToInt(lan.Meter))+"/18";break;
-            case 8: if(!LanDead){int item=lan.Progress[p]&3;TimingCaption(new Rect(260,68,440,28),item==1?"Arma equipada":item==2?"Escudo equipado":"Sin objeto");}title=lan.Towers?"FINAL · AZOTEAS":"FINAL · CENA";hint=(lan.Towers?"WASD · ESPACIO salta · F ataca":"WASD para moverte · F para atacar")+" · G empuja · Mayús esquiva/corre · Recoge objetos";break;
+            case 4:
+                DrawHealth(480,377,p,lan.Life[p],"Resiste");
+                break;
+            case 5: DrawTugDial(lan.TugNeedle,lan.TugTarget,lan.Meter,true);break;
+            case 6: if(lan.NereaChosen && lan.Trusted && !LanDead){string path="";for(int n=0;n<8;n++)path+=((lan.Route&(1<<n))==0?" I":" D");TimingCaption(new Rect(210,80,540,30),"Pista de Nerea ·"+path);}break;
+            case 7: hint=$"Vuelta {Mathf.Min(18,1+Mathf.FloorToInt(lan.Meter))}/18";break;
+            case 8:
+                DrawHealth(480,430,p,lan.Life[p],ItemName(lan.Progress[p]>>5),FinalHealth);
+                title=lan.Towers?"FINAL · AZOTEAS":"FINAL · CENA";break;
         }
-        TimingCaption(new Rect(190,12,580,44),title);
+        var heading=new Rect(190,12,580,44);
+        Fill(heading,new Color(.035f,.055f,.085f,.9f));
+        Label(heading,title,titleStyle);
+        if(lan.Round==8)return;
+        if(lan.Round==2 && !LanDead && lanCookieRound==2 && cookieResult==0){DrawCookie();return;}
         if(hint.Length>0)TimingCaption(new Rect(70,448,820,32),hint);
-        TimingCaption(new Rect(60,505,840,28),$"Prueba {lan.Round}/8 · J{p+1} · {(lan.Life[p]==0?"Eliminado":lan.Life[p]+" vidas")} · {(lan.Round==8?"Último en pie":Mathf.CeilToInt(lan.TimeLeft)+" s")}");
+        if(lan.Round==1){
+            string status=LanDead?"Eliminado":lan.Pos[p].y>31?"Zona verde":$"Faltas {RedStrikeLimit-lan.Life[p]}/{RedStrikeLimit}";
+            TimingCaption(new Rect(60,505,840,28),$"Prueba 1/8 · J{p+1} · {status}");
+            return;
+        }
+        if(lan.Round==4){
+            TimingCaption(new Rect(60,505,840,28),"Prueba 4/8 · Red local");
+            return;
+        }
+        TimingCaption(new Rect(60,505,840,28),$"Prueba {lan.Round}/8 · J{p+1} · {(lan.Life[p]==0?"Eliminado":lan.Life[p]+" vidas")}");
     }
 }

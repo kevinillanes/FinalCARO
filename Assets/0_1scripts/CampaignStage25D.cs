@@ -1,6 +1,45 @@
 using System.Collections.Generic;
 using UnityEngine;
 
+// Coordinates are in track space. LAN sends the resulting positions in its normal snapshots.
+internal sealed class FinishArea
+{
+    private readonly bool[] occupied = new bool[100];
+    private readonly Vector2[] targets = new Vector2[102];
+    internal readonly Vector2[] Positions = new Vector2[102];
+
+    internal bool Walk(int id, float lane, float dt)
+    {
+        if (targets[id].y == 0)
+        {
+            int best = -1;
+            float cost = float.MaxValue;
+            for (int i = 0; i < occupied.Length; i++)
+            {
+                if (occupied[i]) continue;
+                float x = (i % 10 - 4.5f) * 1.6f;
+                float distance = Mathf.Abs(x - lane) + (i / 10) * 1.25f;
+                if (distance >= cost) continue;
+                cost = distance;
+                best = i;
+                targets[id] = new Vector2(x, 33f + (i / 10) * 1.2f);
+            }
+            occupied[best] = true;
+            Positions[id] = new Vector2(lane, 31f);
+        }
+        Positions[id] = Vector2.MoveTowards(Positions[id], targets[id], 5.5f * dt);
+        return Positions[id] != targets[id];
+    }
+
+    internal Vector3 Feet(int id, Vector3 track, ref bool walking)
+    {
+        Vector2 p = Positions[id];
+        if (p.y == 0) return track;
+        walking = p != targets[id];
+        return new Vector3(p.x, track.y, p.y);
+    }
+}
+
 /// <summary>Builds the campaign arenas as small, perspective 3D sets while keeping play on a readable plane.</summary>
 public sealed partial class CampaignStage25D : MonoBehaviour
 {
@@ -10,6 +49,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
         Tug = (int)PixelSurvivalGame.Trial.Tug, Bridge = (int)PixelSurvivalGame.Trial.Bridge, Rope = (int)PixelSurvivalGame.Trial.Rope, Final = (int)PixelSurvivalGame.Trial.Final;
     private bool builtTowers;
     private int rosterSlots = 31;
+    internal FinishArea Arrival = new FinishArea();
     internal float[] TrackLanes={-2.3f,2.3f};
     internal float RivalLane;
     private int rosterHumans = 1;
@@ -105,6 +145,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
 
     private void OnDestroy()
     {
+        foreach(var icon in itemIcons)if(icon!=null){Destroy(icon.texture);Destroy(icon);}
         if (carouselCanopy != null) Destroy(carouselCanopy);
         if (bankGlass != null) Destroy(bankGlass);
         if (stageRoot != null) Destroy(stageRoot.gameObject);
@@ -241,14 +282,17 @@ public sealed partial class CampaignStage25D : MonoBehaviour
         for (int lane = -1; lane <= 1; lane++)
             Box("Track Lane Divider " + lane, new Vector3(lane * 4.2f, .025f, 10f), new Vector3(.035f, .025f, 48f), whiteMat);
         Box("Start Line", new Vector3(0f, .04f, -12f), new Vector3(16.5f, .07f, .18f), whiteMat);
-        Box("Finish Line", new Vector3(0f, .04f, 31f), new Vector3(16.5f, .07f, .2f), whiteMat);
-        if(leftTree!=null) Instantiate(leftTree,new Vector3(-3.6f,.0f,35.6f),Quaternion.identity,stageRoot);
-        if(rightTree!=null) Instantiate(rightTree,new Vector3(3.6f,.0f,36.6f),Quaternion.Euler(0,37f,0),stageRoot);
-        Box("Galería de llegada",new Vector3(0,2.75f,40f),new Vector3(17,5.5f,4),sandstone);
-        Box("Cornisa de control",new Vector3(0,5.62f,40),new Vector3(17.6f,.34f,4.6f),terracotta);
+        Box("Finish Line", new Vector3(0f, .04f, 31f), new Vector3(16.5f, .07f, .2f), redMat);
+        Box("Zona de salvados",new Vector3(0,-.34f,38.6f),new Vector3(18,.72f,15),greenMat);
+        for(int side=-1;side<=1;side+=2)
+            Box("Borde de llegada",new Vector3(side*8.4f,.04f,38.6f),new Vector3(.09f,.03f,15),whiteMat);
+        if(leftTree!=null) Instantiate(leftTree,new Vector3(-3.6f,.0f,44.8f),Quaternion.identity,stageRoot);
+        if(rightTree!=null) Instantiate(rightTree,new Vector3(3.6f,.0f,44.8f),Quaternion.Euler(0,37f,0),stageRoot);
+        Box("Galería de llegada",new Vector3(0,2.75f,48f),new Vector3(17,5.5f,4),sandstone);
+        Box("Cornisa de control",new Vector3(0,5.62f,48),new Vector3(17.6f,.34f,4.6f),terracotta);
         for(int side=-1;side<=1;side+=2){
-            Box("Portón de salida",new Vector3(side*5,1.72f,37.93f),new Vector3(3.4f,3.45f,.18f),blueMat);
-            for(int pane=0;pane<3;pane++) Box("Ventana de vigilancia",new Vector3(side*(2+pane*2.25f),4.45f,37.9f),new Vector3(1.65f,.75f,.15f),glassMat);
+            Box("Portón de salida",new Vector3(side*5,1.72f,45.93f),new Vector3(3.4f,3.45f,.18f),blueMat);
+            for(int pane=0;pane<3;pane++) Box("Ventana de vigilancia",new Vector3(side*(2+pane*2.25f),4.45f,45.9f),new Vector3(1.65f,.75f,.15f),glassMat);
         }
         BuildDoll();
         doll.transform.localRotation=Quaternion.Euler(0,ArenaView.Yaw,0);
@@ -363,16 +407,63 @@ public sealed partial class CampaignStage25D : MonoBehaviour
         AimCamera(vestibule.TransformPoint(new Vector3(x*t*.4f,1.7f,0)),false,Mathf.Max(4.9f,8.7f/sceneCamera.aspect)-t*.4f);
     }
 
+    private GameObject[] cookieTins;
+    private Vector3[] cookiePlaces;
+    private Vector3 cookieGuard;
+    private float cookieHalfWidth, cookieHalfDepth;
+
+    private Vector3 CookiePlace(int slot,bool occupied)
+    {
+        var tin=cookieTins[slot];
+        if(tin!=null && tin.activeSelf!=occupied)tin.SetActive(occupied);
+        return cookiePlaces[slot];
+    }
+
+    private void FrameCookieRoom(bool story)
+    {
+        float size=Mathf.Max((cookieHalfWidth+2.9f)/sceneCamera.aspect,
+            (cookieHalfDepth*.58f+2.1f)/(story?.65f:.87f));
+        // The story caption occupies the lower third of the viewport.
+        Vector3 focus=Vector3.up*.9f;
+        if(story)focus-=ArenaView.Rotation*Vector3.up*(size*.31f);
+        AimCamera(focus,false,size);
+    }
+
     private void BuildCookieRoom()
     {
         BuildSugarVestibule();
-        BuildNarrativeRoom(Round);
-        for (int row=0; row<(rosterSlots+11)/12; row++)
+        sceneCamera.backgroundColor=new Color(.018f,.024f,.05f);
+        // The second local slot is unused in solo. LAN uses one slot per participant.
+        int count=rosterSlots-(rosterHumans==1?1:0);
+        int columns=count<=50?13:count<=80?16:17;
+        int rows=(count+columns-1)/columns;
+        const float spacing=1.65f, rowGap=4.6f;
+        cookieHalfWidth=columns*spacing*.5f;
+        cookieHalfDepth=(rows-1)*rowGap*.5f;
+        cookieTins=new GameObject[rosterSlots];
+        cookiePlaces=new Vector3[rosterSlots];
+        var room=new GameObject("Obrador").transform;
+        room.SetParent(stageRoot,false);
+        Box("Pavimento del obrador",new Vector3(0,-.3f,0),new Vector3(2*cookieHalfWidth+6,.6f,2*cookieHalfDepth+9),darkMat,room);
+        PaintWall("Mural del obrador",new Vector3(0,2.4f,cookieHalfDepth+2.7f),new Vector2(2*cookieHalfWidth+6,4.8f),room);
+        room.localRotation=Quaternion.Euler(0,ArenaView.Yaw,0);
+        cookieGuard=room.right*(cookieHalfWidth+1.45f);
+        for(int row=0;row<rows;row++)
         {
-            float z=-8f+row*1.95f;
-            Box("Mesa de azúcar", new Vector3(0,.65f,z), new Vector3(15,.35f,1.4f), woodMat);
-            for (int seat = 0; seat < 12; seat++)
-                Cylinder("Lata de galleta", new Vector3(-6.875f + seat*1.25f,.88f,z), .4f,.1f,goldMat);
+            float z=row*rowGap-cookieHalfDepth;
+            Box("Mesa de azúcar",new Vector3(0,.46f,z-1.15f),new Vector3(2*cookieHalfWidth,.20f,1.04f),woodMat,room);
+            for(int side=-1;side<=1;side+=2)
+                Box("Soporte",new Vector3(side*(cookieHalfWidth-.45f),.18f,z-1.15f),new Vector3(.18f,.36f,.86f),woodMat,room);
+            for(int seat=0;seat<columns;seat++){
+                int number=row*columns+seat;
+                if(number>=count)break;
+                int slot=rosterHumans==1 && number>0 ? number+1 : number;
+                float x=(seat-(columns-1)*.5f)*spacing;
+                cookiePlaces[slot]=room.TransformPoint(new Vector3(x,.05f,z));
+                var tin=Cylinder("Lata de galleta",new Vector3(x,.615f,z-1.15f),.38f,.11f,goldMat,room);
+                tin.SetActive(false);
+                cookieTins[slot]=tin;
+            }
         }
         for (int i = 0; i < rosterSlots; i++) actors.Add(Actor(false));
         actors.Add(Actor(true));
@@ -445,14 +536,14 @@ public sealed partial class CampaignStage25D : MonoBehaviour
             if (actors.Count > 0) PlaceActor(actors[0], new Vector3(TrackLanes[0], .05f, RedLightTrackZ(progress)), false, movingOne, 0f, IsAlive(playerAlive, 0), true);
             if (actors.Count > 1) PlaceActor(actors[1], new Vector3(TrackLanes[1], .05f, RedLightTrackZ(progress2)), false, movingTwo, 0f, IsAlive(playerAlive, 1), true);
             if (humanCount < 2 && actors.Count > 1) actors[1].SetActive(false);
-            actors[0].GetComponent<SpriteRenderer>().color = IsAlive(playerAlive,0)?Color.white:Color.gray;
             for (int i = 2; i < rosterSlots && i < actors.Count; i++)
             {
                 int botIndex = i - 2;
                 float botProgress = bots != null && botIndex < bots.Length ? bots[botIndex].x : 0f;
                 float x = RedLightBotLane(botIndex);
                 float z = Mathf.Lerp(-12f - (botIndex / 8)*1.0f,31f,botProgress/760f);
-                PlaceActor(actors[i], new Vector3(x, .05f, z), false, greenLight, 0f, IsAlive(botAlive, botIndex),true,hostile:botIndex==0 && IsAlive(botAlive,botIndex));
+                bool walking = greenLight;
+                PlaceActor(actors[i], Arrival.Feet(i, new Vector3(x, .05f, z), ref walking), false, walking, 0f, IsAlive(botAlive, botIndex),true,hostile:botProgress<760 && botIndex==0 && IsAlive(botAlive,botIndex));
             }
             for (int i = rosterSlots; i < actors.Count; i++) PlaceActor(actors[i], new Vector3(-5f + (i - rosterSlots) * 5f, .05f, 29.5f), true, shotVictim >= 0, 0f);
             if (shotTrail != null)
@@ -493,12 +584,11 @@ public sealed partial class CampaignStage25D : MonoBehaviour
         {
             for (int i = 0; i < rosterSlots; i++)
             {
-                int seat = i < 2 ? i + 3 : i < 5 ? i - 2 : i;
-                Vector3 position = new Vector3(-6.875f + seat%12*1.25f,.05f,-7.15f + seat/12*1.95f);
-                PlaceActor(actors[i], position, false, false, 0, i < 2 ? i < humanCount && playerAlive[i] : IsAlive(botAlive,i-2));
+                bool alive=i<2 ? i<humanCount && playerAlive[i] : IsAlive(botAlive,i-2);
+                PlaceActor(actors[i],CookiePlace(i,alive),false,false,0,alive);
             }
-            PlaceActor(actors[rosterSlots], new Vector3(-8.2f,.05f,0), true, false, 0);
-            PlaceActor(actors[rosterSlots+1], new Vector3(8.2f,.05f,0), true, false, 0);
+            PlaceActor(actors[rosterSlots],-cookieGuard,true,false,0);
+            PlaceActor(actors[rosterSlots+1],cookieGuard,true,false,0);
         }
         else if ((screen == Round || screen == Result || screen == GameOver) && trial == Tug)
         {
@@ -588,7 +678,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
         image.color=winding?new Color(1,.45f,.45f):new Color(.89f,.70f,.83f);
         if(winding) image.sprite=characterArt.Frame(CastSkin.Green_Unarmed,CastMotion.Push,1,Mathf.Clamp((int)((.45f-windup)*13),0,5),poses[rival].Participant,hostile:true);
         for(int i=0;i<stagger.Length;i++)
-            if(stagger[i]>now && poses.TryGetValue(actors[i],out var pose)){
+            if(stagger[i]>now && poses.TryGetValue(actors[i],out var pose) && !pose.FallenOnTrack){
                 actors[i].GetComponent<SpriteRenderer>().sprite=characterArt.Frame(CastSkin.Green_Unarmed,CastMotion.Hurt,1,(int)((.64f-stagger[i]+now)*10),pose.Participant,pose.Human,i==2);
             }
     }
@@ -599,7 +689,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
             bool hurt=hits[slot]>=pushes[slot];
             float age=now-(hurt?hits[slot]:pushes[slot]);
             var actor=actors[slot];
-            if(age>=.32f || !actor.activeSelf || !poses.TryGetValue(actor,out var pose))continue;
+            if(age>=.32f || !actor.activeSelf || !poses.TryGetValue(actor,out var pose) || pose.FallenOnTrack)continue;
             var image=actor.GetComponent<SpriteRenderer>();
             bool hostile=slot>=2 && (lastTrial==Night?nightAttackers[slot-2]:lastTrial==RedLight?slot==2:!hurt);
             image.sprite=characterArt.Frame(CastSkin.Green_Unarmed,hurt?CastMotion.Hurt:lastTrial==Night?CastMotion.Attack:CastMotion.Push,1,
@@ -610,7 +700,7 @@ public sealed partial class CampaignStage25D : MonoBehaviour
     private void BuildDoll()
     {
         var pivot = new GameObject("Doll Turning Pivot");
-        pivot.transform.SetParent(stageRoot,false);pivot.transform.localPosition=new Vector3(0,.04f,34.6f);
+        pivot.transform.SetParent(stageRoot,false);pivot.transform.localPosition=new Vector3(0,.04f,44.8f);
         doll = pivot;
         pivot.transform.localScale = Vector3.one * 1.5f;
         dollRenderer = pivot.AddComponent<SpriteRenderer>();
@@ -668,12 +758,13 @@ public sealed partial class CampaignStage25D : MonoBehaviour
             poses.Add(actor,pose);
         }
         float floor=float.IsNaN(contactFloor)?lastTrial==Final?.05f:lastTrial==Rope?.94f:lastTrial==Bridge?2.57f:position.y:contactFloor;
-        pose.Draw(actor.transform,position,floor,alive,walking,yaw,characterArt,jump,hostile);
+        pose.Draw(actor.transform,position,floor,alive,walking,yaw,characterArt,jump,hostile,
+            track:showDead && lastTrial==RedLight);
     }
 
     private static bool IsAlive(bool[] states, int index) => states == null || index >= states.Length || states[index];
 
-    private static float RedLightTrackZ(float progress) => Mathf.Lerp(-12f, 31f, Mathf.Clamp01(progress / 760f));
+    private static float RedLightTrackZ(float progress) => Mathf.LerpUnclamped(-12f, 31f, progress / 760f);
 
     private float RedLightBotLane(int botIndex) => botIndex==0?RivalLane: ((botIndex % 8) - 3.5f) * 2.1f;
 

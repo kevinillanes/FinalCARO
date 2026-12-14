@@ -3,7 +3,10 @@ using UnityEngine.InputSystem;
 
 internal readonly struct ContestantInput
 {
-    public readonly Key Up, Left, Down, Right, Action, Attack, Push, Dodge;
+    public readonly Key Up, Left, Down, Right, Action, Attack, Push, Run;
+    public Key FinalAttack => Up==Key.W ? Key.E : Key.Period;
+    public Key FinalPush => Up==Key.W ? Key.Q : Key.Comma;
+    public Key FinalDodge => Up==Key.W ? Key.LeftCtrl : Key.RightCtrl;
 
     public ContestantInput(bool first)
     {
@@ -14,7 +17,7 @@ internal readonly struct ContestantInput
         Action=first?Key.Space:Key.Enter;
         Attack=first?Key.F:Key.Period;
         Push=first?Key.G:Key.Comma;
-        Dodge=first?Key.LeftShift:Key.RightShift;
+        Run=first?Key.LeftShift:Key.RightShift;
     }
 
     public Vector2 Direction(Keyboard keys) => Vector2.ClampMagnitude(new Vector2(

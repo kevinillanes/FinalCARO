@@ -4,53 +4,85 @@ using Random=UnityEngine.Random;
 
 internal sealed partial class LanArena
 {
-    internal static readonly float[] Durations={0,48,48,22,22,27,45,34.2f,90};
+    internal static readonly float[] Durations={0,PixelSurvivalGame.RedLightDuration,48,PixelSurvivalGame.DoorSeconds,22,27,PixelSurvivalGame.BridgeDuration,PixelSurvivalGame.RopeDuration,90};
+    private readonly PixelSurvivalGame.CarouselSpin carouselSpin=new PixelSurvivalGame.CarouselSpin();
+    internal bool DoorsOpen=>Round==3 && TimeLeft<=Durations[3];
     internal float Elapsed=>Durations[Round]-TimeLeft;
+    private const float CarouselPlayerSpeed = 5.5f * PixelSurvivalGame.CarouselSpeedMultiplier;
     internal const int CookieSteps=80;
     private readonly float[] airborne=new float[Count];
+    private readonly float[] ropePeriods=new float[PixelSurvivalGame.RopeTurns];
     private int beat;
     private static Vector2[] Entries=>PixelSurvivalGame.CarouselDoors;
     internal int Occupants(int door){
         int count=0;
-        for(int i=0;i<Count;i++)if(Life[i]>0 && Progress[i]==door+1)count++;
+        // Confirmed seats survive disconnects until Spin resets the doors.
+        for(int i=0;i<Count;i++)if(Progress[i]==door+1)count++;
         return count;
     }
+    private bool[] specialists;
+    private int nightLeader;
+    private int[] mistakeAt;
+    private static float Skill(int i)=>(i*43%101)/100f;
     private void SetupTrial(){
         beat=0;Array.Clear(airborne,0,Count);
         int rank=0, humans=0,all=0;
         for(int i=0;i<Count;i++)if(Life[i]>0){all++;if(Human(i))humans++;}
-        int allies=Math.Max(humans,(all+1)/2);
+        nightLeader=Round==4 ? PixelSurvivalGame.AssignNightAttackers(Hostile,
+            i=>Life[i]>0 && !Human(i),Skill,sharedFood?ally:-1,-1) : -1;
+        specialists=PixelSurvivalGame.SelectSpecialists(Count,Round,humans,
+            i=>Life[i]>0 && !Human(i) && (Round!=4 || !Hostile[i]),Skill);
+        if(Round==6 || Round==7)
+            mistakeAt=PixelSurvivalGame.MistakeSchedule(specialists,Round==6?8:PixelSurvivalGame.RopeTurns,i=>Life[i]>0 && !Human(i));
+        int allies=0,opponents=0;
         for(int i=0;i<Count;i++){
             if(Life[i]==0)continue;
             if(Round==2)Pos[i]=new Vector2(-6.875f+(i%12)*1.25f,-8.85f+i/12*1.95f);
             if(Round==5){
-                Hostile[i]=rank>=allies;
-                int seat=Hostile[i]?rank-allies:rank;
+                Hostile[i]=!Human(i) && !specialists[i];
+                int seat=Hostile[i]?opponents++:allies++;
                 Pos[i]=new Vector2((Hostile[i]?1:-1)*(2.1f+seat*1.25f),1.5f);
             }
             if(Round==7)Pos[i]=new Vector2((rank-(all-1)*.5f)*1.15f,0);
             if(Round==8){
                 Vector2 circle=new Vector2(Mathf.Cos(rank*2.4f),Mathf.Sin(rank*2.4f));
                 Pos[i]=Towers?PixelSurvivalGame.TowerCenter(rank%3,0)+circle*1.25f:Vector2.Scale(circle,new Vector2(5.6f,2.8f));
-                Life[i]=4;fighters[i]=new PixelSurvivalGame.Finalist{hp=4,pos=Pos[i],facing=Vector2.right,nextAttack=.8f+.08f*(rank%8)};
+                Life[i]=PixelSurvivalGame.FinalHealth;fighters[i]=new PixelSurvivalGame.Finalist{hp=Life[i],pos=Pos[i],facing=Vector2.right,nextAttack=.8f+.08f*(rank%8)};
             }
             rank++;
         }
-        if(Round==8)Array.Fill(items,true);
+        if(Round==8){duelTime=0;Array.Fill(items,true);Supplies=(byte)((1<<items.Length)-1);}
         if(Round==3)Spin();
-        if(Round==5)Meter=42;
+        if(Round==5){Meter=42;tugTiming.Reset();}
+        if(Round==7)PixelSurvivalGame.ShuffleRope(ropePeriods);
+    }
+    private int closedPair;
+    internal int GroupSize=>Array.Find(Doors,size=>size>0);
+    private void RotateRiders(){
+        Meter=carouselSpin.Angle(TimeLeft-Durations[3]);
+        for(int i=0;i<Count;i++){
+            float a=i*2.4f+Meter*Mathf.Deg2Rad;
+            Pos[i]=new Vector2(Mathf.Sin(a),Mathf.Cos(a))*(1.2f+i%5*.48f);
+        }
     }
     private void Spin(){
-        Stage++;TimeLeft=Durations[3];Array.Clear(Progress,0,Count);
-        int living = 0;
-        foreach (byte hp in Life) if (hp > 0) living++;
-        Array.Fill(Doors,(byte)PixelSurvivalGame.CarouselGroupSize(Stage,Doors[0],living));
+        Stage++;TimeLeft=Durations[3]+carouselSpin.Begin(Stage);Array.Clear(Progress,0,Count);
+        RotateRiders();
+        int living=0,humans=0;
+        for(int i=0;i<Count;i++)if(Life[i]>0){living++;if(Human(i))humans++;}
+        byte size=(byte)PixelSurvivalGame.CarouselGroupSize(Stage,GroupSize,living,humans);
+        closedPair=PixelSurvivalGame.PickClosedPair(Stage==1?0:closedPair);
+        for(int d=0;d<Doors.Length;d++)Doors[d]=(closedPair & (1<<d))==0?size:(byte)0;
         for(int i=0;i<Count;i++){
-            float a=i*2.4f;Pos[i]=new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.2f+i%5*.48f);
-            think[i]=Random.Range(4f,11f);
+            think[i]=Skill(i)>=.78f ? Random.Range(.1f,.6f) : Random.Range(.2f,3.5f);
         }
     }
     private void SimulateTrial(float dt){
+        if(Round==3 && !DoorsOpen){
+            TimeLeft=Mathf.Max(Durations[3],TimeLeft-dt);
+            RotateRiders();
+            return;
+        }
         TimeLeft=Round==8?TimeLeft-dt:Mathf.Max(0,TimeLeft-dt);
         bool finished=false;
         switch(Round){
@@ -73,7 +105,7 @@ internal sealed partial class LanArena
                 waiting|=Life[i]>0 && Progress[i]<CookieSteps;
             }else if((think[i]-=dt)<=0){
                 Progress[i]=(byte)Math.Min(CookieSteps,Progress[i]+4);think[i]=Random.Range(.3f,.9f);
-                if(Random.value<.07f)Life[i]--;
+                if((!specialists[i] || Life[i]>1) && Random.value<.18f-.08f*Skill(i))Life[i]--;
             }
         }
         if(!waiting)for(int i=0;i<Count;i++)if(Life[i]>0 && Progress[i]<CookieSteps){waiting=true;break;}
@@ -84,49 +116,59 @@ internal sealed partial class LanArena
     private readonly int[] roomUsage=new int[9];
     private bool Rooms(float dt){
         Array.Clear(roomUsage,0,roomUsage.Length);
-        for(int i=0;i<Count;i++)if(Life[i]>0 && Progress[i]>0)roomUsage[Progress[i]-1]++;
+        for(int i=0;i<Count;i++)if(Progress[i]>0){
+            roomUsage[Progress[i]-1]++;
+        }
         for(int i=0;i<Count;i++){
             if(Life[i]==0)continue;
-            if(Elapsed<4){
-                float a=i*2.4f+Elapsed;Pos[i]=new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.2f+i%5*.48f);continue;
-            }
             bool human=Human(i);
             if(Progress[i]>0){
-                if(human && (pending[i]&1)!=0){roomUsage[Progress[i]-1]--;Progress[i]=0;}
+                int current=Progress[i]-1;
+                if(human && (pending[i]&1)!=0 && roomUsage[current]<Doors[current]){
+                    roomUsage[current]--;Progress[i]=0;
+                }
                 continue;
             }
             if(human){
-                Pos[i]+=ArenaView.GroundInput(intent[i])*dt*5.5f;
-                Pos[i]=new Vector2(Mathf.Clamp(Pos[i].x,-9.5f,9.5f),Mathf.Clamp(Pos[i].y,-7,7));
+                Pos[i]+=ArenaView.GroundInput(intent[i])*dt*CarouselPlayerSpeed;
+                Pos[i]=PixelSurvivalGame.CarouselBounds(Pos[i]);
                 if((pending[i]&1)==0)continue;
             }else if(Elapsed<think[i])continue;
-            int door=-1;float best=float.MaxValue;
-            for(int n=0;n<Doors.Length;n++){
-                if(roomUsage[n]>=Doors[n])continue;
-                float cost=Vector2.Distance(Pos[i],Entries[n]);
-                if(!human)cost-=roomUsage[n]*1.3f;
-                if(!human)cost+=((i*7+n*17)%13)*.35f;
-                if(cost<best){door=n;best=cost;}
-            }
+            int available=0;
+            for(int n=0;n<Doors.Length;n++)
+                if(roomUsage[n]<Doors[n])available|=1<<n;
+            int door=PixelSurvivalGame.ClosestFreeDoor(Pos[i],available);
             if(door<0)continue;
-            if(!human)Pos[i]=Vector2.MoveTowards(Pos[i],Entries[door],dt*2.8f);
-            if(Vector2.Distance(Pos[i],Entries[door])<1.65f){roomUsage[door]++;Progress[i]=(byte)(door+1);Pos[i]=Entries[door];}
+            if(!human){
+                float speed=Skill(i)>=.78f ? 6.8f : 2.8f*PixelSurvivalGame.CarouselSpeedMultiplier;
+                Pos[i]=Vector2.MoveTowards(Pos[i],Entries[door],dt*speed);
+            }
+            if(Vector2.Distance(Pos[i],Entries[door])<=1.65f){
+                roomUsage[door]++;
+                Progress[i]=(byte)(door+1);
+                Pos[i]=Entries[door];
+            }
         }
         if(TimeLeft>0)return false;
-        var full=new bool[Doors.Length];for(int d=0;d<full.Length;d++)full[d]=Occupants(d)==Doors[d];
-        for(int i=0;i<Count;i++)if(Progress[i]==0 || !full[Progress[i]-1])Life[i]=0;
+        for(int i=0;i<Count;i++){
+            int room=Progress[i]-1;
+            if(room<0 || roomUsage[room]!=Doors[room])Life[i]=0;
+        }
         if(Stage>=3)return true;
         Spin();return false;
     }
-    internal static float DialAngle(float t)=>180+360*Mathf.PingPong(t/2.2f,1);
+    private readonly TugTiming tugTiming=new TugTiming();
+    private float remoteNeedle,remoteTarget;
+    internal float TugNeedle=>Hosting?tugTiming.Angle:remoteNeedle;
+    internal float TugTarget=>Hosting?tugTiming.Target:remoteTarget;
     private bool TugGame(float dt){
+        tugTiming.Advance(Elapsed);
         int humans=0;for(int i=0;i<4;i++)if(Human(i)&&Life[i]>0)humans++;
         for(int i=0;i<Count;i++){
             if(Life[i]==0)continue;
             if(Human(i)){
-                int sweep=1+Mathf.FloorToInt(Elapsed/2.2f);
-                if((pending[i]&1)==0 || Progress[i]==sweep || Mathf.Abs(Mathf.DeltaAngle(DialAngle(Elapsed),315))>36)continue;
-                Progress[i]=(byte)sweep;Meter+=9f/humans;
+                if((pending[i]&1)==0 || !tugTiming.Pull(i,i==0?dt:Mathf.Max(dt,.075f)))continue;
+                Meter+=9f/humans;
             }else if((think[i]-=dt)<=0){Meter+=(Hostile[i]?-1:1)*Random.Range(.22f,.49f);think[i]=Random.Range(1.4f,2.2f);}
         }
         Meter=Mathf.Clamp(Meter-.45f*dt,0,100);
@@ -136,14 +178,17 @@ internal sealed partial class LanArena
     }
     private bool JumpRope(float dt){
         float prev=Meter;
-        Meter+=dt/PixelSurvivalGame.RopePeriod(beat);
+        float remaining=(beat+1-prev)*ropePeriods[beat];
+        Meter=dt>=remaining && beat+1<PixelSurvivalGame.RopeTurns
+            ? beat+1+(dt-remaining)/ropePeriods[beat+1]
+            : prev+dt/ropePeriods[beat];
         bool contact=Mathf.FloorToInt(Meter+.17f)>Mathf.FloorToInt(prev+.17f);
         for(int i=0;i<Count;i++){
             if(Life[i]==0)continue;
             float phase=Mathf.Repeat(Meter,1);
-            if(!Human(i) && (beat==0 && think[i]>.99f || (int)Meter!=(int)prev))
-                think[i]=Random.value<.96f?Random.Range(.64f,.78f):.95f;
-            bool jump=Human(i)?(pending[i]&1)!=0:phase>=think[i] && phase<.83f;
+            if(!Human(i) && (prev==0 || (int)Meter!=(int)prev))
+                think[i]=mistakeAt[i]!=(int)Meter?Random.Range(.64f,.75f):.95f;
+            bool jump=Human(i)?(pending[i]&1)!=0:phase>=think[i] && (phase<.83f || contact && think[i]<.83f);
             if(jump && airborne[i]<=0)airborne[i]=PixelSurvivalGame.JumpDuration;
             if(contact && airborne[i]<=.04f)Life[i]=0;
             airborne[i]=Mathf.Max(0,airborne[i]-dt);
@@ -153,7 +198,7 @@ internal sealed partial class LanArena
         return beat>=PixelSurvivalGame.RopeTurns;
     }
     private readonly PixelSurvivalGame.Finalist[] fighters=new PixelSurvivalGame.Finalist[Count];
-    private readonly bool[] items=new bool[3];
+    private readonly bool[] items=new bool[PixelSurvivalGame.FinalStock.Length];
     private float duelTime;
     private bool Alive(int i)=>Life[i]>0;
     private void Eliminate(int i)=>Life[i]=0;
@@ -165,13 +210,15 @@ internal sealed partial class LanArena
             if(rival<0)break;
             bool human=Human(i);int keys=human?pending[i]:0;
             PixelSurvivalGame.StepFinalist(fighters,i,rival,Towers,duelTime,dt,items,human,human?ArenaView.GroundInput(intent[i]):Vector2.zero,
-                (keys&2)!=0,(keys&4)!=0,(keys&1)!=0,(keys&8)!=0,human && running[i],(i*31%101)/100f,(i*43%101)/100f,i%3==0,Eliminate,null,false);
+                (keys&2)!=0,(keys&4)!=0,(keys&1)!=0,(keys&8)!=0,human && running[i],(i*31%101)/100f,Skill(i),i%3==0,Eliminate,null,false);
         }
-        Supplies=0;for(int n=0;n<3;n++)if(items[n])Supplies|=(byte)(1<<n);
+        Supplies=0;for(int n=0;n<items.Length;n++)if(items[n])Supplies|=(byte)(1<<n);
         int living=0;
         for(int i=0;i<Count;i++){
             if(!Alive(i))continue;
-            var f=fighters[i];Life[i]=(byte)Math.Max(0,f.hp);Pos[i]=f.pos;Progress[i]=(byte)(f.item | (f.hurt>0?4:f.attack>0?(f.pushing?8:12):f.pickup>0?16:f.running?20:0));Effect[i]=(byte)(f.airborne*100);
+            var f=fighters[i];Life[i]=(byte)Math.Max(0,f.hp);Pos[i]=f.pos;
+            int motion=f.hurt>0?4:f.attack>0?(f.pushing?8:12):f.pickup>0?16:f.running?20:0;
+            Progress[i]=(byte)((f.item<<5)|motion);Effect[i]=(byte)(f.airborne*100);
             if(Alive(i))living++;
         }
         return living<=1;
