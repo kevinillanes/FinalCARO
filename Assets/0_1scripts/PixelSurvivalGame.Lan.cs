@@ -96,10 +96,11 @@ public sealed partial class PixelSurvivalGame
         }
         if(lan.Playing && LanDead && (watched<0 || lan.Life[watched]==0))watched=lan.NextLiving(-1);
         bool live=lan.Local>=0 && lan.Playing && !LanDead;
-        bool input=lan.Story==LanArena.Beat.Play?live:lan.Hosting;
-        Key action=lan.Story!=LanArena.Beat.Play?Key.Space:lan.Round==1 || lan.Round==6?Key.G:lan.Round==4?Key.F:lan.Round==8?controls[0].FinalAttack:Key.Space;
+        bool canSkip=lan.Story is LanArena.Beat.Kidnap or LanArena.Beat.Dorm or LanArena.Beat.Results or LanArena.Beat.Betrayal or LanArena.Beat.Brief or LanArena.Beat.Act or LanArena.Beat.Controls;
+        if(live && canSkip && k!=null && Pressed(k,Key.Space))storyChoice=LanArena.ReadyChoice;
+        Key action=lan.Round==1 || lan.Round==6?Key.G:lan.Round==4?Key.F:lan.Round==8?controls[0].FinalAttack:Key.Space;
         try{
-            lan.Tick(!live || k==null?Vector2.zero:controls[0].Direction(k),input && k!=null && (Pressed(k,action) || lan.Story==LanArena.Beat.Play && (lan.Round==7 && Pressed(k,Key.W) || lan.Round==5 && Pressed(k,Key.A))),
+            lan.Tick(!live || k==null?Vector2.zero:controls[0].Direction(k),active && live && k!=null && (Pressed(k,action) || lan.Round==7 && Pressed(k,Key.W) || lan.Round==5 && Pressed(k,Key.A)),
                 live && k!=null && Pressed(k,lan.Round==8 || lan.Round==4?Key.Space:Key.A),live && k!=null && Pressed(k,lan.Round==8?controls[0].FinalDodge:Key.D),
                 Time.unscaledDeltaTime,(cursor-origin)/scale,mouse?.leftButton.isPressed==true,LanCookie?cookieResult:storyChoice,live && k!=null && Pressed(k,lan.Round==8?controls[0].FinalPush:Key.G),live && k!=null && k[controls[0].Run].isPressed);
             if(lan.Story!=lastBeat){lastBeat=lan.Story;storyChoice=0;}

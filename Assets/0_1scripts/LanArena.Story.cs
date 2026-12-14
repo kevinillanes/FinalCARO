@@ -39,16 +39,18 @@ internal sealed partial class LanArena
     }
     private void AdvanceStory(float dt){
         StoryTime+=dt;
-        bool skip=(pending[0]&1)!=0 && StoryTime>.5f;
+        bool advance=false;
+        for(int i=0;i<choices.Length;i++){
+            if(Human(i) && Life[i]>0 && choices[i]==ReadyChoice){advance=true;break;}
+        }
+        bool skip=advance && StoryTime>.5f;
         switch(Story){
             case Beat.Kidnap: if(skip || StoryTime>=12)SetStory(Beat.Dorm);break;
             case Beat.Dorm: if(skip || StoryTime>=16)SetStory(Beat.Controls);break;
             case Beat.Results: case Beat.Betrayal: if(skip || StoryTime>=6)SetStory(Beat.Brief);break;
             case Beat.Brief: if(skip || StoryTime>=6)SetStory(Beat.Controls);break;
             case Beat.Controls:
-                for(int i=0;i<4;i++)
-                    if(Human(i) && Life[i]>0 && choices[i]!=ReadyChoice)return;
-                SetStory(Beat.Play);
+                if(advance)SetStory(Beat.Play);
                 break;
             case Beat.Insider:
                 if(recipient<0 || Life[recipient]==0){ChooseRecipient();break;}

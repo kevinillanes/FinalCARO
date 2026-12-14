@@ -118,7 +118,7 @@ public sealed partial class PixelSurvivalGame
         var footer=new Rect(100,428,760,27);
         Label(footer,note,FitLine(footer,note,smallStyle,ref fittedNote));
         if(lanMenu && (LanDead || storyChoice==LanArena.ReadyChoice)){
-            Label(new Rect(140,461,680,45),"Esperando a los demás jugadores…",bodyStyle);
+            Label(new Rect(140,461,680,45),LanDead?"Esperando a los supervivientes…":"Iniciando la prueba…",bodyStyle);
         }else if(GUI.Button(new Rect(340,460,280,46),"CONTINUAR",buttonStyle)){
             if(lanMenu)storyChoice=LanArena.ReadyChoice;
             else screen=Screen.Round;

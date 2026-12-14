@@ -202,6 +202,7 @@ internal sealed partial class LanArena : IDisposable
                 remoteNeedle=r.ReadSingle();remoteTarget=r.ReadSingle();
                 Local=r.ReadByte();Seats=r.ReadByte();Round=r.ReadByte();TimeLeft=r.ReadSingle();Green=r.ReadBoolean();Story=(Beat)r.ReadByte();StoryTime=r.ReadSingle();VotesYes=r.ReadByte();VotesNo=r.ReadByte();Voted=r.ReadByte();Route=r.ReadByte();Trusted=r.ReadBoolean();byte control=r.ReadByte();Paused=(control&1)!=0;ReturningToTitle=(control&2)!=0;pauseRevision=r.ReadUInt16();
                 recipient=(control&4)!=0?Local:-1;
+                if(Round!=oldRound || Story!=oldBeat)choice=0;
                 for(int k=0;k<8;k++)Glass[k]=r.ReadByte();
                 Towers=r.ReadBoolean();Stage=r.ReadByte();Supplies=r.ReadByte();Meter=r.ReadSingle();
                 r.Read(Shapes,0,4);r.Read(Doors,0,9);r.Read(Progress,0,Count);
